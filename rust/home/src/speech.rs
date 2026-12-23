@@ -3,14 +3,17 @@
 //! device's seat, in `bot`. Only the [`Order`]s and [`Report`]s here go between the two.
 
 mod call;
+mod far;
+mod joined;
 mod microphone;
 pub mod mouth;
 mod near;
 
 use futures_util::future::LocalBoxFuture;
 use guccibot_core::speed::Speed;
+use serde::{Deserialize, Serialize};
 
-pub use self::near::Near;
+pub use self::{far::Far, joined::JoinedSound, near::Near};
 use crate::view::Pause;
 
 /// How many quiet seconds end a call.
@@ -20,7 +23,8 @@ pub const QUIET_CALL: u32 = 300;
 pub type Take = u64;
 
 /// What the microphone is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Use {
     /// Holding the hotkey, or two taps on it.
     Talk,
@@ -51,7 +55,7 @@ pub enum Order {
     StopTalking,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sentence {
     pub words: String,
     pub voice: String,
@@ -59,12 +63,12 @@ pub struct Sentence {
     pub manner: Manner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Manner {
     /// With ElevenLabs, if that's set up.
     Usual,
     /// Never leaves the device, and the microphone doesn't hear it either.
-    #[cfg_attr(not(feature = "direct"), allow(dead_code))]
     Private,
     /// The voice says its name instead of any words.
     Name,
@@ -73,19 +77,21 @@ pub enum Manner {
 }
 
 /// What the sound tells the seat.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Report {
     /// What it's getting ready, for the user to read.
     GettingReady(String),
     /// Whether it can speak, or why not.
-    Voice(Result<(), String>),
+    Voice(#[serde(with = "why_not")] Result<(), String>),
     /// Whether it may use the microphone.
     Microphone(bool),
     /// Whether it can make out words, or why not.
-    Ears(Result<(), String>),
+    Ears(#[serde(with = "why_not")] Result<(), String>),
     /// It has all that it can get, and this is why the rest is missing.
     Ready(Vec<String>),
     /// How loud the microphone is, from 0 to 1, about ten times a second while it's open. None once it's closed.
+    #[serde(skip)]
     Level(Option<f32>),
     /// The microphone is open for a call.
     Listening(Take),
@@ -110,22 +116,26 @@ pub enum Report {
     /// Nobody said anything in the call for a long time.
     Quiet(Take),
     /// It broke down in a way nobody thought of.
+    #[serde(skip)]
     Broke,
 }
 
 /// What the sound has to know about the conversation while a call goes on.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Moment {
     pub stage: Stage,
     /// Whether the bot waits for a yes.
     pub is_asked: bool,
     /// Whether the seat knows that someone is talking.
+    #[serde(skip)]
     pub is_hearing: bool,
     /// How long a silence means that they're done.
     pub pause: Pause,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Stage {
     /// It's the user's turn.
     Listening,
@@ -151,6 +161,12 @@ pub trait Speech {
     fn finish(&self) -> LocalBoxFuture<'static, ()>;
     /// Whether [`Manner::Sample`] has another voice than the bot's own.
     fn has_sample(&self) -> bool;
+    /// How the conversation is now, for a device that can't look by itself.
+    fn know(&self, _now: Moment) {}
+    /// Whether the device is somewhere else, with keys of its own.
+    fn is_far(&self) -> bool {
+        false
+    }
 }
 
 /// Whoever decides what the words mean.
@@ -181,5 +197,68 @@ impl Speech for Silent {
 
     fn has_sample(&self) -> bool {
         false
+    }
+}
+
+/// What the home says to a device that joined it. There's no order to listen: only the user opens a microphone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToDevice {
+    GetReady,
+    /// The home doesn't want this take, or no longer.
+    StopListening(Take),
+    Say {
+        #[serde(flatten)]
+        sentence: Sentence,
+        /// How many messages of the device the home had heard by then. Something the user talked over meanwhile is stale.
+        after: u64,
+    },
+    StopTalking,
+    Now(Moment),
+}
+
+/// What a device that joined tells the home. The user did these on the device, and they have happened there already.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FromDevice {
+    /// The microphone is open for this. The device picks the number.
+    Began {
+        take: Take,
+        to: Use,
+    },
+    /// The call goes on under this number, without the microphone or with it again.
+    Muted(Take),
+    Unmuted(Take),
+    HungUp,
+    /// They pressed the key in a call, only to have the bot stop talking.
+    CutIn,
+    Spoken(Spoken),
+    #[serde(untagged)]
+    Report(Report),
+}
+
+/// How far a device is with the sentences it got since its talk with the home began.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spoken {
+    /// How many it got.
+    pub got: usize,
+    /// The ones before this have all their sound, or won't get any.
+    pub made: usize,
+    /// How many were heard, including the one being said now.
+    pub heard: usize,
+    pub is_talking: bool,
+}
+
+/// Why something doesn't work, or null when it does.
+mod why_not {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(result: &Result<(), String>, to: S) -> Result<S::Ok, S::Error> {
+        result.as_ref().err().serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Result<(), String>, D::Error> {
+        Ok(Option::deserialize(from)?.map_or(Ok(()), Err))
     }
 }

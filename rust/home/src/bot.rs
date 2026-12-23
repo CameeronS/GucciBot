@@ -78,6 +78,7 @@ use guccibot_core::{
     voices,
     watcher::{News, Watcher},
 };
+use guccibot_homes::{Hears, Say};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::{
@@ -208,7 +209,7 @@ pub struct Setup {
     pub drawers: crate::mail::Both<crate::mail::Drawer>,
     pub connect: fn(&Setup, &T3Credential) -> Option<T3Connection>,
     /// How long a second is. Tests don't have five minutes.
-    second: Duration,
+    pub(crate) second: Duration,
     /// How often to look at the other computers while nothing changes here.
     sync_every: Duration,
     /// Where the secrets for bots are kept.
@@ -259,7 +260,7 @@ impl Setup {
     }
 
     /// What the voice and the ears need, downloaded once.
-    fn models(&self) -> PathBuf {
+    pub(crate) fn models(&self) -> PathBuf {
         self.support.join("models")
     }
 
@@ -416,6 +417,17 @@ impl Seat {
 
     pub fn act(&self, act: Act) {
         self.run(move |here| here.act(act));
+    }
+
+    /// For a device on another computer, which hears and speaks by itself with a [`JoinedSound`]. `say` is for what the seat
+    /// wants from that, and what this returns takes what it tells. Dropping it ends the call and whatever is being recorded
+    /// or said. Another one takes the place of the last.
+    ///
+    /// [`JoinedSound`]: crate::JoinedSound
+    pub fn speech(&self, say: Say) -> Hears {
+        let (to_seat, words) = mpsc::unbounded_channel();
+        self.run(move |here| here.hear_afar(move |word| say(word), words));
+        Box::new(move |word| _ = to_seat.send(word))
     }
 
     pub fn attach(&self, files: Vec<Attachment>) {

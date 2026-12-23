@@ -6,13 +6,19 @@ use std::{
     collections::HashMap,
     mem,
     ops::Deref,
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
     rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use guccibot_core::{Error, Result, overview::Contact, speed::Speed};
 use jiff::Timestamp;
-use tokio::task::AbortHandle;
+use serde_json::Value;
+use tokio::{
+    sync::mpsc,
+    task::{AbortHandle, yield_now},
+};
 
 use super::{
     Bots, Change, Chat, Doing, Work,
@@ -23,7 +29,7 @@ use super::{
     shortcut,
 };
 use crate::{
-    speech::{Near, Silent, Speech, Take},
+    speech::{Far, Near, Silent, Speech, Take},
     view::{Activity, Draft, Glance, Phase, View},
 };
 
@@ -212,6 +218,11 @@ impl Sitting {
         self.speech.borrow().clone()
     }
 
+    /// Whether that's this one, and no other took its place.
+    fn has_speech(&self, far: &Rc<Far>) -> bool {
+        ptr::addr_eq(Rc::as_ptr(&self.speech.borrow()), Rc::as_ptr(far))
+    }
+
     pub fn is_here(&self) -> bool {
         self.device.borrow().shown.is_some()
     }
@@ -325,6 +336,7 @@ impl Here {
 
     /// Shows the device what changed since the last time. Returns whether anything did.
     pub fn show(&self) -> bool {
+        self.seat.speech().know(self.moment());
         let device = self.device();
         let Some(shown) = &device.shown else { return false };
         let view = self.draw();
@@ -408,6 +420,46 @@ impl Here {
 
     /// The device left. What its user typed stays, and so does what its bot does for them.
     fn leave(&self) {
+        let glance = self.lose_speech();
+        self.change_own().is_looking = false;
+        *self.seat.device.borrow_mut() = Rc::new(Device::gone());
+        self.go_back_to(glance);
+    }
+
+    /// The device is on another computer, and hears and speaks there for as long as `words` can come.
+    pub fn hear_afar(&self, say: impl Fn(Value) + 'static, mut words: mpsc::UnboundedReceiver<Value>) {
+        let glance = self.lose_speech();
+        self.go_back_to(glance);
+        let far = Rc::new(Far::new(say));
+        self.seat.speech.replace(far.clone());
+        // Its app knows its keys, and says which they are.
+        self.change_own().has_hotkey = false;
+        if self.now().knows_models() {
+            self.prepare();
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            while let Some(word) = words.recv().await {
+                if !this.seat.has_speech(&far) {
+                    return;
+                }
+                let hear = || far.hear(word).into_iter().for_each(|word| this.came(word));
+                if catch_unwind(AssertUnwindSafe(hear)).is_err() {
+                    this.break_down();
+                }
+                // A slow link can bring several at once. Whoever waited for this one goes on before the next, as they
+                // would have here.
+                yield_now().await;
+            }
+            if this.seat.has_speech(&far) {
+                let glance = this.lose_speech();
+                this.go_back_to(glance);
+            }
+        });
+    }
+
+    /// Ends the call and what's being recorded, said or got ready. Returns what they saw during the call.
+    fn lose_speech(&self) -> Option<Glance> {
         if self.phase().is_dictating() {
             self.discard_dictation();
         }
@@ -419,14 +471,17 @@ impl Here {
             if let Some(preparing) = own.preparing.take() {
                 preparing.abort();
             }
-            (own.is_hands_free, own.is_muted, own.is_locked, own.is_looking) = (false, false, false, false);
+            (own.is_hands_free, own.is_muted, own.is_locked) = (false, false, false);
             (own.doing, own.is_on_the_line, own.is_hearing_speech) = (None, false, false);
             (own.ears, own.mouth) = (Err(Error::new(NOT_READY)), Err(Error::new(NOT_READY)));
             own.glance.take()
         };
-        *self.seat.device.borrow_mut() = Rc::new(Device::gone());
         self.seat.speech.replace(Rc::new(Silent));
-        // The call is over, so they come back to the chat they saw. The bot they talked to may still be at it.
+        glance
+    }
+
+    /// The call is over, so they come back to the chat they saw. The bot they talked to may still be at it.
+    fn go_back_to(&self, glance: Option<Glance>) {
         if let Some(glance) = glance.filter(|_| self.now().work_of(&self.current()).is_none()) {
             _ = self.choose(&glance.bot);
         }

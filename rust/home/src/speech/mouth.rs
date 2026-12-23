@@ -11,9 +11,10 @@ use std::{
     time::Duration,
 };
 
-use guccibot_core::speed::Speed;
+use guccibot_core::{speed::Speed, voices};
 use tokio::time::sleep;
 
+use super::Spoken;
 use crate::{
     elevenlabs::{Credentials, ElevenLabs},
     voice::{
@@ -29,6 +30,8 @@ pub struct Mouth {
     names: Vec<String>,
     queue: Sender<Sentence>,
     progress: Arc<Mutex<Progress>>,
+    voice: RefCell<String>,
+    speed: Cell<Speed>,
     said: RefCell<Said>,
 }
 
@@ -52,12 +55,30 @@ struct Progress {
     stopped: usize,
 }
 
+/// All the sentences there ever were, by number.
 #[derive(Default)]
-struct Said {
-    voice: String,
-    speed: Speed,
+pub struct Said {
     sentences: Vec<String>,
     reply_start: usize,
+}
+
+impl Said {
+    pub fn count(&self) -> usize {
+        self.sentences.len()
+    }
+
+    pub fn add(&mut self, sentence: &str) {
+        self.sentences.push(sentence.into());
+    }
+
+    pub fn start_reply(&mut self) {
+        self.reply_start = self.count();
+    }
+
+    /// Those of the reply, when so many of all of them were heard.
+    pub fn heard(&self, count: usize) -> String {
+        self.sentences.get(self.reply_start..count.min(self.count())).map(|heard| heard.join(" ")).unwrap_or_default()
+    }
 }
 
 impl Mouth {
@@ -70,36 +91,46 @@ impl Mouth {
             .name("mouth".into())
             .spawn(move || speak(sentences, &*maker, &*to_line, &to_progress, stream))
             .expect("a thread for the voice");
-        let said = Said { voice: voice.into(), ..Said::default() };
-        Self { line, elevenlabs, names, queue, progress, said: RefCell::new(said) }
+        let (voice, speed) = (RefCell::new(voice.into()), Cell::default());
+        Self { line, elevenlabs, names, queue, progress, voice, speed, said: RefCell::default() }
     }
 
     /// For what's said from now on.
     pub fn set_voice(&self, name: &str) {
         if self.names.iter().any(|known| known == name) {
-            self.said.borrow_mut().voice = name.into();
+            self.voice.replace(name.into());
         }
+    }
+
+    /// The voice that sounds most like this one, among those it has.
+    pub fn nearest(&self, name: &str) -> Option<&str> {
+        voices::nearest(name, &self.names)
     }
 
     /// For what's said from now on, samples included.
     pub fn set_speed(&self, speed: Speed) {
-        self.said.borrow_mut().speed = speed;
+        self.speed.set(speed);
     }
 
     pub fn say(&self, text: &str) {
-        let voice = self.said.borrow().voice.clone();
-        self.enqueue(text, Some(voice), self.remote());
+        self.enqueue(text, Some(self.voice.borrow().clone()), self.remote());
     }
 
     /// Don't send private text to a speech provider or include it in a later interruption.
     pub fn say_private(&self, text: &str) {
-        let voice = self.said.borrow().voice.clone();
-        self.enqueue(text, Some(voice), None);
+        self.enqueue(text, Some(self.voice.borrow().clone()), None);
         self.said.borrow_mut().sentences.last_mut().unwrap().clear();
     }
 
     pub fn preview_local(&self, name: &str) {
-        self.enqueue(&format!("Hi, I'm {name}."), Some(name.into()), None);
+        self.enqueue(&format!("Hi, I'm {name}."), Some(self.nearest(name).unwrap_or(name).into()), None);
+    }
+
+    /// Counts it like the others, but never says it.
+    pub fn skip(&self, text: &str) {
+        let said = &mut *self.said.borrow_mut();
+        said.add(text);
+        self.progress.lock().unwrap().stopped = said.count();
     }
 
     pub fn has_elevenlabs(&self) -> bool {
@@ -118,9 +149,9 @@ impl Mouth {
 
     fn enqueue(&self, text: &str, voice: Option<String>, remote: Option<Weak<Credentials>>) {
         let said = &mut *self.said.borrow_mut();
-        let sentence = Sentence { number: said.sentences.len(), text: text.into(), voice, speed: said.speed, remote };
+        let sentence = Sentence { number: said.count(), text: text.into(), voice, speed: self.speed.get(), remote };
         _ = self.queue.send(sentence);
-        said.sentences.push(text.into());
+        said.add(text);
     }
 
     /// Waits until everything queued has actually been heard.
@@ -131,8 +162,29 @@ impl Mouth {
     }
 
     fn is_making(&self) -> bool {
+        self.made() < self.count()
+    }
+
+    fn made(&self) -> usize {
         let progress = self.progress.lock().unwrap();
-        progress.made.max(progress.stopped) < self.said.borrow().sentences.len()
+        progress.made.max(progress.stopped)
+    }
+
+    pub fn count(&self) -> usize {
+        self.said.borrow().count()
+    }
+
+    /// How far it is with the sentences from this one on.
+    pub fn since(&self, start: usize) -> Spoken {
+        let so_far = |count: usize| count.saturating_sub(start);
+        // In this order, as a sentence begins to play before it's made.
+        let made = so_far(self.made());
+        Spoken { got: so_far(self.count()), made, heard: so_far(self.reached()), is_talking: self.is_talking() }
+    }
+
+    /// The sentences before this one were heard, or are being said.
+    fn reached(&self) -> usize {
+        self.line.reached().map_or(0, |now| now + 1).min(self.count())
     }
 
     /// Whether it's talking or about to.
@@ -141,15 +193,12 @@ impl Mouth {
     }
 
     pub fn start_reply(&self) {
-        let said = &mut *self.said.borrow_mut();
-        said.reply_start = said.sentences.len();
+        self.said.borrow_mut().start_reply();
     }
 
     /// The sentences of this reply that were heard, including the one being said now.
     pub fn heard_of_reply(&self) -> String {
-        let said = self.said.borrow();
-        let reached = self.line.reached().map_or(0, |now| now + 1).min(said.sentences.len());
-        said.sentences.get(said.reply_start..reached).map(|heard| heard.join(" ")).unwrap_or_default()
+        self.said.borrow().heard(self.reached())
     }
 
     /// What it's saying now, with the sentences around it, to tell its own voice from someone else's.
@@ -167,7 +216,7 @@ impl Mouth {
     pub fn stop(&self) {
         // The sound is added under the same lock, so none of it comes after this.
         let mut progress = self.progress.lock().unwrap();
-        progress.stopped = self.said.borrow().sentences.len();
+        progress.stopped = self.count();
         self.line.stop_playing();
     }
 }

@@ -16,6 +16,8 @@ pub mod vault;
 pub mod view;
 pub mod voice;
 
+pub use speech::JoinedSound;
+
 /// Runs heavy work without holding up anything else.
 pub(crate) async fn elsewhere<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|stopped| std::panic::resume_unwind(stopped.into_panic()))

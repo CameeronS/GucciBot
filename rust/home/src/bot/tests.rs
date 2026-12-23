@@ -7,6 +7,7 @@ mod connecting;
 #[cfg(feature = "direct")]
 mod direct;
 mod history;
+mod joined;
 mod labels;
 #[cfg(feature = "direct")]
 mod mail;
@@ -455,8 +456,13 @@ impl World {
 
     fn open_with(&mut self, senses: Senses) {
         self.bot = None;
+        let home = Home::start(self.setup(), None);
+        self.desk.sit(&home, DeviceId::Home, senses);
+    }
+
+    fn setup(&self) -> Setup {
         let folder = |name: &str| self.folder.path().join(name);
-        let setup = Setup {
+        Setup {
             support: folder("support"),
             home: folder("home"),
             t3_home: folder("t3home"),
@@ -482,8 +488,7 @@ impl World {
             second: self.second,
             sync_every: self.sync_every,
             vault: self.vault.clone(),
-        };
-        self.desk.sit(&Home::start(setup, None), DeviceId::Home, senses);
+        }
     }
 
     /// Another device of the user sits down, or the same one again.

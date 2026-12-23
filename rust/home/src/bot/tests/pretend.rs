@@ -4,6 +4,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use futures_util::FutureExt;
@@ -50,6 +51,9 @@ pub struct Desk {
     pub is_deaf: bool,
     pub panics: bool,
     pub denies_microphone: bool,
+    /// When words were last made out, and when the speakers last got a new sentence.
+    made_out: Option<Instant>,
+    began: Option<Instant>,
     /// What went to the clipboard.
     pub copied: Vec<String>,
 }
@@ -201,6 +205,12 @@ impl Pretend {
         self.desk().heard.iter().any(|it| it == words)
     }
 
+    /// When it last made out words, and when the last sentence began.
+    pub fn times(&self) -> (Instant, Instant) {
+        let desk = self.desk();
+        (desk.made_out.unwrap(), desk.began.unwrap())
+    }
+
     /// How many samples the speakers last got for these words. The voice makes 2,400 for each sentence.
     pub fn length_of(&self, words: &str) -> Option<usize> {
         self.desk().played.iter().rev().find(|(_, it, _)| it == words).map(|(_, _, length)| *length)
@@ -237,6 +247,7 @@ impl Line for Pretend {
             _ => {
                 let words = desk.words(sound[1]).unwrap().clone();
                 desk.played.push((sentence, words.clone(), sound.len()));
+                desk.began = Some(Instant::now());
                 words
             }
         };
@@ -277,6 +288,7 @@ impl Ears for Pretend {
         drop(desk);
         assert!(!is_broken, "on purpose");
         assert!(sound.len() >= RATE);
+        self.desk().made_out = Some(Instant::now());
         Ok(words.join(" "))
     }
 

@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use super::{
-    Above, Manner, Order, Report, Sentence, Speech, Take, Use,
+    Above, Manner, Order, Report, Sentence, Speech, Spoken, Take, Use,
     microphone::{LOST, Microphone, Recording, Sound, TOO_SHORT},
     mouth::Mouth,
 };
@@ -91,6 +91,23 @@ impl Near {
             call: RefCell::default(),
         }))
     }
+
+    /// How many sentences it got so far.
+    pub fn count(&self) -> usize {
+        self.0.mouth().map_or(0, |mouth| mouth.count())
+    }
+
+    /// How far it is with the sentences from this one on.
+    pub fn since(&self, start: usize) -> Spoken {
+        self.0.mouth().map(|mouth| mouth.since(start)).unwrap_or_default()
+    }
+
+    /// Counts a sentence that nobody wants to hear any more.
+    pub fn skip(&self) {
+        if let Some(mouth) = self.0.mouth() {
+            mouth.skip("");
+        }
+    }
 }
 
 impl Speech for Near {
@@ -160,6 +177,10 @@ impl Inside {
 
     fn get_ready(self: &Rc<Self>) {
         if self.preparing.borrow().as_ref().is_some_and(|task| !task.is_finished()) {
+            // It may be another seat that asks now, which hasn't heard of this yet.
+            if self.mouth().is_some() {
+                self.tell(Report::Voice(Ok(())));
+            }
             let getting = self.getting.borrow().clone();
             return getting.into_iter().for_each(|what| self.tell(Report::GettingReady(what)));
         }
@@ -184,7 +205,8 @@ impl Inside {
 
     async fn load_voice(&self) -> Result<(), String> {
         let Some(load) = self.load_voice.clone() else { return Ok(()) };
-        if self.mouth.borrow().is_ok() {
+        if self.mouth().is_some() {
+            self.tell(Report::Voice(Ok(())));
             return Ok(());
         }
         let models = self.models.clone();
@@ -206,7 +228,9 @@ impl Inside {
             self.tell(Report::Ears(Err(NO_MICROPHONE.into())));
             return Ok(());
         }
-        if self.ears.borrow().is_ok() {
+        let has_ears = self.ears.borrow().is_ok();
+        if has_ears {
+            self.tell(Report::Ears(Ok(())));
             return Ok(());
         }
         self.gets("Getting speech recognition ready…");
@@ -385,7 +409,9 @@ impl Inside {
 
     fn say(self: &Rc<Self>, Sentence { words, voice, speed, manner }: Sentence) {
         let Some(mouth) = self.mouth() else { return };
-        mouth.set_voice(&voice);
+        if let Some(nearest) = mouth.nearest(&voice) {
+            mouth.set_voice(nearest);
+        }
         mouth.set_speed(speed);
         match manner {
             Manner::Usual => mouth.say(&words),
