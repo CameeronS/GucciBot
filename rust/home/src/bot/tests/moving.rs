@@ -1,7 +1,7 @@
 //! The bots move between two homes, each with a T3 Code and agents of its own, over a real link. Whatever goes wrong on the
 //! way, every bot lives in exactly one of them afterwards, with all of its chat.
 
-use std::{collections::BTreeSet, future::pending, net::SocketAddr, ops::Range};
+use std::{collections::BTreeSet, future::pending, net::SocketAddr, ops::Range, os::unix::fs::PermissionsExt};
 
 use futures_util::{
     FutureExt, StreamExt,
