@@ -1,5 +1,7 @@
 //! The same app with its bots on the other route, with a made-up `claude` that says what the real one was recorded saying.
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
 use guccibot_core::{
     permissions::{Computer, PUBLISHES, allowance_for},

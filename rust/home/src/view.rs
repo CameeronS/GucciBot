@@ -831,14 +831,10 @@ impl View {
     }
 
     fn is_waiting(&self, bot: &Profile) -> bool {
-        if self.activity_of(bot) == Some(Activity::Waiting) {
-            return true;
-        }
+        let is_waiting = self.activity_of(bot) == Some(Activity::Waiting);
         #[cfg(feature = "direct")]
-        if self.agents.approvals.iter().any(|approval| approval.title == bot.name) {
-            return true;
-        }
-        false
+        let is_waiting = is_waiting || self.agents.approvals.iter().any(|approval| approval.title == bot.name);
+        is_waiting
     }
 
     /// For the bot, with the hotkey. A call only listens.

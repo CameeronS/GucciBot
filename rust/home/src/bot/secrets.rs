@@ -24,7 +24,9 @@ use tokio::sync::oneshot;
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
 use super::{Answer, Bots};
-use crate::{vault::BotVault, view::SecretAsked};
+#[cfg(feature = "direct")]
+use crate::vault::BotVault;
+use crate::view::SecretAsked;
 
 pub const TEAM: &str = "Team bots can use only approved Vault destinations.";
 
