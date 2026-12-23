@@ -174,24 +174,28 @@ async fn the_same_chat_is_on_both_and_only_the_device_that_asked_gets_a_copy() {
     assert_eq!(joined.world.pretend.desk().copied, copied, "nothing is on the desk's clipboard");
 }
 
+fn seats(world: &World) -> Value {
+    serde_json::from_str::<Value>(&world.read("support/settings.json")).unwrap()["seats"].clone()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_of_a_removed_device_stays_in_the_settings() {
-    let mut joined = Joined::new(|_, _| done("Okay.")).await;
-    let seats = |world: &World| serde_json::from_str::<Value>(&world.read("support/settings.json")).unwrap()["seats"].clone();
+    let joined = Joined::new(|_, _| done("Okay.")).await;
     joined.does(json!({"do": "switchTo", "id": "z"})).await;
     let id = joined.host.here().borrow().devices[0].id.clone();
     joined.world.until("its seat", || seats(&joined.world)[&id]["bot"] == "z").await;
     joined.host.remove(&id).unwrap();
     joined.world.until("no seat", || seats(&joined.world) == json!({})).await;
+}
 
-    // Also when it was removed while the bots weren't running.
-    let file = joined.world.folder.path().join("support/settings.json");
-    let mut settings: Value = serde_json::from_str(&joined.world.read("support/settings.json")).unwrap();
+#[tokio::test]
+async fn a_device_that_was_removed_while_the_bots_slept_is_forgotten_too() {
+    let mut world = World::new(|_, _| done("Okay.")).await;
+    let mut settings: Value = serde_json::from_str(&world.read("support/settings.json")).unwrap();
     settings["seats"] = json!({"old": {"bot": "w"}, "known": {"bot": "z"}});
-    joined.world.bot = None;
-    write(file, settings.to_string());
-    joined.world.open();
-    joined.world.bot().0.home.keep_only(vec!["known".into()]);
-    joined.world.until("only the known one", || seats(&joined.world)["old"].is_null()).await;
-    assert_eq!(seats(&joined.world)["known"]["bot"], "z");
+    write(world.folder.path().join("support/settings.json"), settings.to_string());
+    world.open();
+    world.bot().0.home.keep_only(vec!["known".into()]);
+    world.until("only the known one", || seats(&world)["old"].is_null()).await;
+    assert_eq!(seats(&world)["known"]["bot"], "z");
 }
