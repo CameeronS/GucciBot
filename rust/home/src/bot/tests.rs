@@ -606,6 +606,16 @@ impl Device {
         }
     }
 
+    /// As the button in the window does it, for what goes on right now.
+    fn stop(&self) {
+        self.bot().run(|here| here.act(Act::Stop { bot: here.current(), turn: here.turn_now() }));
+    }
+
+    /// Sends the draft, or the message that waits with this `id`, in the middle of the reply that goes on right now.
+    fn steer(&self, id: Option<String>) {
+        self.bot().run(|here| here.act(Act::Steer { bot: here.current(), id, turn: here.turn_now() }));
+    }
+
     fn submit(&self, text: &str) {
         let bot = self.bot().view().roster.current().id.clone();
         self.act(Act::Type { bot: bot.clone(), text: text.into() });
@@ -823,7 +833,7 @@ async fn a_stopped_reply_stays_and_the_bot_hears_how_much_was_heard() {
         World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Sure.") }).await;
     world.submit("Count to ten");
     world.wait("two numbers", |view| last(view) == "One. Two.").await;
-    world.act(Act::Stop);
+    world.stop();
     let view = world.wait("quiet", View::can_submit).await;
     assert_eq!(texts(&view), ["Count to ten", "One. Two."]);
     assert_eq!(json!(view)["bots"][0]["activity"], Value::Null);
@@ -1261,7 +1271,7 @@ async fn a_new_conversation_does_not_hear_of_the_reply_the_user_stopped() {
     let world = World::start(|_, message| if message.starts_with("Count") { running("One. Two.\n") } else { done("Hi.") }).await;
     world.submit("Count to ten");
     world.wait("two numbers", |view| last(view) == "One. Two.").await;
-    world.act(Act::Stop);
+    world.stop();
     let heard = start_over(&world, "new-1").await;
     assert!(heard.len() == 1 && !heard[0].contains("[Cut in]"), "{heard:?}");
 }

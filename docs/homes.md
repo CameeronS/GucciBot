@@ -205,6 +205,10 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
 - **What a device can ask for** is one table in code, `TABLE` in `rust/homes/src/table.rs`. A home refuses the rest before
   the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
   the app and what the pages call, so a new command fails the test until someone decides where it goes.
+- **`turn`** in a view is the number of what the bot does now, or of what goes on at this device alone, such as a voice
+  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`
+  and `steer { bot, id, turn }`. It can arrive a turn too late, after the link broke. The home then leaves the other turn
+  alone, and a message that was to go into the last one waits for its turn like any other.
 - A picture or file can have 15 MB.
 
 #### When the connection breaks
@@ -217,7 +221,7 @@ restart it doesn't remember (`knows` is `false`).
 | --- | --- | --- |
 | Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done | The same answer after connecting again. If the home restarted, or it takes over 10 seconds, it fails with a sentence that says to look whether it worked |
 | Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
-| `stop` | Fails at once: later it could stop another reply | As the first |
+| `stop` | Fails at once: later there's nothing left to stop | As the first. The reply it was for can be over by then, and it does nothing to another |
 | `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |
 | Acts to talk, such as `startCall` | Fails at once, and the microphone stays closed | They have no answer from the home. The call or recording ends on both sides |
 

@@ -79,6 +79,8 @@ pub(super) struct Own {
     pub is_looking: bool,
     /// These two and the bot's work make up the phase. See `phase`.
     pub doing: Option<Doing>,
+    /// The number of that.
+    pub turn: u64,
     /// Whether the call has the microphone, so they can start talking.
     pub is_on_the_line: bool,
     /// What the user listens to, or imports. A turn is its bot's.
@@ -126,6 +128,7 @@ impl Own {
             problem: None,
             is_looking: false,
             doing: None,
+            turn: 0,
             is_on_the_line: false,
             task: None,
             preparing: None,
@@ -325,7 +328,18 @@ impl Here {
     }
 
     pub fn does(&self, doing: Doing) {
-        self.change_own().doing = Some(doing);
+        let own = &mut *self.change_own();
+        if own.doing.replace(doing).is_none() {
+            own.turn = self.next_turn();
+        }
+    }
+
+    /// The number of what Stop would end here.
+    pub fn turn_now(&self) -> Option<u64> {
+        let (state, own) = (self.now(), self.own());
+        let chat = state.chats.get(&own.current).filter(|chat| chat.work.is_some());
+        let turn = chat.and_then(|chat| chat.turn.as_ref()).map(|turn| turn.number);
+        turn.or_else(|| own.doing.is_some().then_some(own.turn)).or_else(|| state.turn_followed(&own.current))
     }
 
     /// The bot is done with that. Whatever has been waiting for it comes next.
@@ -361,7 +375,7 @@ impl Here {
 
     /// What this device should show now.
     pub fn draw(&self) -> View {
-        let phase = self.phase();
+        let (phase, turn) = (self.phase(), self.turn_now());
         let state = &mut *self.state.borrow_mut();
         let own = &*self.own();
         let mut home = state.view.clone();
@@ -403,6 +417,7 @@ impl Here {
             is_locked: own.is_locked,
             keeps_ready: own.likes.keeps_ready,
             can_steer: false,
+            turn,
             current_step: None,
             pause: own.likes.pause,
             launch_at_login: own.launch_at_login,

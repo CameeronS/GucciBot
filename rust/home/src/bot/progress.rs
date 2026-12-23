@@ -13,6 +13,13 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::{Bots, State, Work};
 
+/// A turn that was going on already when the chat opened.
+pub(super) struct Followed {
+    /// How often the bot had started over then.
+    restarts: Option<usize>,
+    turn: u64,
+}
+
 /// What a turn is doing now.
 pub(super) fn label(steps: &[Step]) -> Option<&'static str> {
     steps.iter().rev().find(|step| step.status == Status::Running).map(|step| step.tool.label())
@@ -21,8 +28,13 @@ pub(super) fn label(steps: &[Step]) -> Option<&'static str> {
 impl State {
     /// Whether something here follows a turn of this bot that its chat didn't start.
     pub(super) fn is_followed(&self, bot: &str) -> bool {
-        self.hearing.get(bot).is_some_and(|hearing| hearing.try_lock().is_err())
-            || self.followed.get(bot).is_some_and(|restarts| *restarts == self.restarts.get(bot).copied())
+        self.hearing.get(bot).is_some_and(|hearing| hearing.try_lock().is_err()) || self.turn_followed(bot).is_some()
+    }
+
+    /// The number of a turn that was going on already when the chat opened.
+    pub(super) fn turn_followed(&self, bot: &str) -> Option<u64> {
+        let is_same = |followed: &&Followed| followed.restarts == self.restarts.get(bot).copied();
+        self.followed.get(bot).filter(is_same).map(|followed| followed.turn)
     }
 
     /// Puts what the bot did in its chat, on one line for the whole run.
@@ -69,8 +81,8 @@ impl Bots {
         if !self.may_follow(bot, brain) {
             return;
         }
-        let restarts = self.restarts_of(bot);
-        self.change().followed.insert(bot.into(), restarts);
+        let (restarts, number) = (self.restarts_of(bot), self.next_turn());
+        self.change().followed.insert(bot.into(), Followed { restarts, turn: number });
         let (this, bot, brain) = (self.clone(), bot.to_string(), brain.clone());
         self.spawn(async move {
             let rejoin = async |progress: UnboundedSender<Event>| brain.rejoin(turn, |event| _ = progress.send(event)).await;
@@ -78,7 +90,7 @@ impl Bots {
                 log::warn!("GucciBot lost sight of a bot's turn: {error}");
             }
             let state = &mut *this.change();
-            if state.followed.get(&bot) == Some(&restarts) {
+            if state.followed.get(&bot).is_some_and(|followed| followed.turn == number) {
                 state.followed.remove(&bot);
             }
         });

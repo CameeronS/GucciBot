@@ -115,6 +115,8 @@ pub struct Shown {
     pub is_hands_free: bool,
     pub is_muted: bool,
     pub is_locked: bool,
+    /// What Stop would end.
+    pub turn: Option<u64>,
     pub has_microphone: bool,
     pub shows_in_tray: bool,
     pub theme: Theme,
@@ -165,6 +167,7 @@ impl Default for Shown {
             is_hands_free: false,
             is_muted: false,
             is_locked: false,
+            turn: None,
             has_microphone: false,
             shows_in_tray: false,
             theme: Theme::default(),

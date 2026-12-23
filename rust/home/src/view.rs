@@ -636,6 +636,9 @@ pub struct View {
     /// Whether the microphone stays open between recordings, so they start at once.
     pub keeps_ready: bool,
     pub can_steer: bool,
+    /// The number of what Stop would end: the bot's turn, or what goes on at this device alone. Another one has another
+    /// number for as long as the home runs, so nothing that comes late can end it.
+    pub turn: Option<u64>,
     /// What the chat's own turn is doing now.
     pub current_step: Option<&'static str>,
     pub pause: Pause,
@@ -789,6 +792,7 @@ impl View {
             is_locked: false,
             keeps_ready: true,
             can_steer: false,
+            turn: None,
             current_step: None,
             pause: Pause::default(),
             launch_at_login: false,
@@ -1016,7 +1020,7 @@ impl Serialize for View {
             })
             .collect();
         let waiting: Vec<&str> = self.roster.bots().iter().filter(|it| self.is_waiting(it)).map(|it| it.id.as_str()).collect();
-        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 53 } else { 50 })?;
+        let mut view = to.serialize_struct("View", if cfg!(feature = "direct") { 54 } else { 51 })?;
         view.serialize_field("phase", &self.phase)?;
         view.serialize_field("status", &self.status())?;
         view.serialize_field("mood", &self.mood())?;
@@ -1025,6 +1029,7 @@ impl Serialize for View {
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
+        view.serialize_field("turn", &self.turn)?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("earlier", &self.earlier)?;
         view.serialize_field("lines", &self.lines)?;
@@ -1133,9 +1138,12 @@ pub enum Act {
     Submit {
         bot: String,
     },
+    /// Has the bot hear this in the middle of its `turn`: the message that waits with this id, or the draft. Once another
+    /// turn is going on, it's a message like any other.
     Steer {
         bot: String,
         id: Option<String>,
+        turn: Option<u64>,
     },
     EditQueued {
         id: String,
@@ -1150,8 +1158,11 @@ pub enum Act {
         id: String,
     },
     DismissDraftProblem,
-    /// Stops the reply.
-    Stop,
+    /// Stops the reply that has the number `turn` in the view, or whatever else has. It does nothing to any other.
+    Stop {
+        bot: String,
+        turn: Option<u64>,
+    },
     /// Starts a recording, as holding the hotkey does.
     Talk,
     SendRecording,

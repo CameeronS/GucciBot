@@ -322,7 +322,7 @@ async fn nothing_counts_as_heard_before_it_makes_a_sound() {
     world.pretend.wait_before("Hello you.");
     world.tell("Hi there bot.").await;
     world.see("the words", |view| view.phase == Phase::Speaking).await;
-    world.act(Act::Stop);
+    world.stop();
     let view = world.see("listening", is_listening).await;
     assert_eq!(last(&view), "Hello you.");
     world.tell("What was that?").await;
@@ -342,7 +342,7 @@ async fn words_after_a_breath_belong_to_the_ones_before() {
     // After Stop it's a new thought.
     world.ask("And what about").await;
     world.see("thinking", |view| view.phase == Phase::Thinking && view.lines.len() == 3).await;
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Is Paris big?").await;
     world.see("the answer", |view| view.lines.len() == 5).await;
@@ -360,18 +360,18 @@ async fn a_long_wait_in_a_call_is_not_silent() {
     world.see("thinking", |view| view.lines.len() == 1).await;
     tokio::time::sleep(world.second * 9).await;
     assert!(world.pretend.heard().is_empty(), "typed words get a written answer");
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Think hard please").await;
     world.see("thinking", |view| view.lines.len() == 2).await;
     tokio::time::sleep(world.second * 9).await;
     assert!(world.pretend.heard().is_empty(), "so do spoken words outside a call");
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.call().await;
     world.tell("Think hard please.").await;
     world.hears("Still on it.").await;
-    world.act(Act::Stop);
+    world.stop();
     world.see("listening", is_listening).await;
     tokio::time::sleep(world.second * 9).await;
     assert_eq!(world.pretend.heard(), ["Still on it."]);
@@ -1336,12 +1336,12 @@ async fn after_a_long_break_spoken_words_go_to_the_bot_itself() {
     world.see("the thread", |view| view.contact.is_some()).await;
     world.ask("Are you there?").await;
     assert!(world.see("the words", |view| view.lines.len() == 1).await.contact.is_some());
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     tokio::time::sleep(world.second * 15 * 61).await;
     world.submit("Typed words still go there");
     assert!(world.see("the words", |view| view.lines.len() == 2).await.contact.is_some());
-    world.act(Act::Stop);
+    world.stop();
     world.ready().await;
     world.ask("Are you there?").await;
     assert_eq!(world.see("the words", |view| view.lines.len() == 3).await.contact, None);
@@ -1366,9 +1366,10 @@ async fn typing_works_without_a_voice_or_a_microphone() {
     }
     world.act(Act::StartDictation);
     world.see("the reason", |view| view.problem.as_deref() == Some("I can't hear here.")).await;
-    for act in [Act::SendRecording, Act::FinishDictation, Act::CancelDictation, Act::HangUp, Act::ToggleMute, Act::Stop] {
+    for act in [Act::SendRecording, Act::FinishDictation, Act::CancelDictation, Act::HangUp, Act::ToggleMute] {
         world.act(act);
     }
+    world.stop();
     assert_eq!(last(&world.say("Hello").await), "Okay.");
 
     world.pretend = Pretend::default();
@@ -1571,7 +1572,7 @@ async fn activity_is_spoken_once_and_stop_keeps_the_unfinished_reply_private_ord
     assert_eq!(json!(live)["bots"][0]["step"], "Running a command");
     assert_eq!(json!(live)["lines"][1]["kind"]["name"].as_array().unwrap().len(), 1);
     assert!(!json!(live).to_string().contains("HIDDEN"));
-    world.act(Act::Stop);
+    world.stop();
     let stopped = world.see("stopped", is_listening).await;
     assert_eq!(last(&stopped), "I found **three**");
     assert_eq!(json!(stopped)["lines"][1]["kind"]["name"][0]["status"], "stopped");

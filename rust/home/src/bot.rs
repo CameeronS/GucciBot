@@ -45,7 +45,7 @@ mod tests;
 pub use skills::{Connections, read_skill};
 
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -95,6 +95,7 @@ use self::{
     chat::{Chat, Turn},
     ordering::Undelivered,
     phase::{Doing, Start, Work},
+    progress::Followed,
     seats::{Here, Sitting},
     settings::Settings,
 };
@@ -356,6 +357,7 @@ impl Home {
                 state: RefCell::new(state),
                 seats: RefCell::default(),
                 shelf: Default::default(),
+                last_turn: Cell::new(0),
                 #[cfg(feature = "direct")]
                 steps: Default::default(),
             });
@@ -627,9 +629,8 @@ struct State {
     exchanges: usize,
     /// Held while a bot hears something from another one.
     hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
-    /// The bots with a turn that was going on already when their chat opened, until it ends. With how often the bot
-    /// had started over then.
-    followed: HashMap<String, Option<usize>>,
+    /// The bots with a turn that was going on already when their chat opened, until it ends.
+    followed: HashMap<String, Followed>,
     /// The steps so far of the turns that no chat started, by bot.
     progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
     undelivered: Vec<Undelivered>,
@@ -830,6 +831,8 @@ struct Bots {
     seats: RefCell<Vec<Rc<Sitting>>>,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
     shelf: tokio::sync::Mutex<()>,
+    /// The number of the last turn, or of what a device did last without one. See `turn` in `View`.
+    last_turn: Cell<u64>,
     /// The same for the steps of a move to or from another home.
     #[cfg(feature = "direct")]
     steps: tokio::sync::Mutex<()>,
@@ -849,6 +852,11 @@ impl Bots {
     fn change(&self) -> RefMut<'_, State> {
         self.changed.notify_one();
         self.state.borrow_mut()
+    }
+
+    fn next_turn(&self) -> u64 {
+        self.last_turn.set(self.last_turn.get() + 1);
+        self.last_turn.get()
     }
 
     /// Marks a bot as having this for the user, unless they're looking at it or talking to it already. Catches their
@@ -1307,7 +1315,7 @@ impl Here {
                 this.fail_turn(&id, error);
             }
         });
-        self.change().chat(bot).turn = Some(Turn::new(self.seat.clone(), task));
+        self.change().chat(bot).turn = Some(Turn::new(self.next_turn(), self.seat.clone(), task));
     }
 
     /// Lets the user record or listen to something, without the bot.
@@ -1318,7 +1326,8 @@ impl Here {
                 this.fail(error);
             }
         });
-        self.change_own().task = Some(task);
+        let own = &mut *self.change_own();
+        (own.task, own.turn) = (Some(task), self.next_turn());
     }
 
     fn stop_doing(&self) {
@@ -1476,11 +1485,14 @@ impl Here {
                     self.submit(false);
                 }
             }
-            Act::Steer { bot, id } => {
+            Act::Steer { bot, id, turn } => {
                 if bot == current {
+                    let goes_on = turn.is_some() && turn == self.turn_now();
                     match id {
-                        Some(id) => self.steer(&id),
-                        None => self.submit(true),
+                        // It waits for its turn as before.
+                        Some(id) if goes_on => self.steer(&id),
+                        Some(_) => {}
+                        None => self.submit(goes_on),
                     }
                 }
             }
@@ -1495,7 +1507,11 @@ impl Here {
             }
             Act::RemoveImage { id } => self.change_own().draft.images.retain(|image| image.id != id),
             Act::DismissDraftProblem => self.change_own().draft.problem = None,
-            Act::Stop => self.stop(),
+            Act::Stop { bot, turn } => {
+                if bot == current && turn.is_some() && turn == self.turn_now() {
+                    self.stop();
+                }
+            }
             Act::Talk => self.talk(),
             Act::SendRecording => self.send_recording(),
             Act::CancelRecording => self.cancel_recording(),

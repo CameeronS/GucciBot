@@ -1971,6 +1971,13 @@ test("all that goes to the bots says whose bots the user saw, and what was meant
   assert.deepEqual([...new Set(here.went.map(({ at }) => at))], ["this"]);
 });
 
+test("Stop and Send now say which reply they're for", { skip }, async () => {
+  const reply = (turn) => ({ view: { phase: { is: "thinking" }, canSteer: true, canSubmit: true, turn } });
+  const it = await visit([reply(7), "Stop", reply(8), "Stop", { write: "And this" }, "Send now"], { page: null });
+  const said = acts(it).filter(([name]) => name !== "type");
+  assert.deepEqual(said, [["stop", { bot: potato, turn: 7 }], ["stop", { bot: potato, turn: 8 }], ["steer", { bot: potato, id: null, turn: 8 }]]);
+});
+
 test("a home that refuses says why and what to do", { skip }, async () => {
   const why = "This device was removed there. Get a new code to join it again.";
   const removed = await visit([{ see: why }, "Join again…", { read: "devices" }], { page: null, homes: "elsewhere", standing: { is: "refused", why, fix: "join" } });

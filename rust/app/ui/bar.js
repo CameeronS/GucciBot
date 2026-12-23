@@ -28,7 +28,7 @@ function Bar({ view }) {
       : view.isHandsFree ? html`<${MuteButton} view=${view} size=${40} /><${HangUpButton} size=${40} />`
       : !view.hasMicrophone && phase === "ready" ? html`<${MicrophoneButton} size=${40} />`
       : html`
-        ${isBusy ? html`<${Round} size=${40} icon="stop" label="Stop" onClick=${() => act("stop")} />`
+        ${isBusy ? html`<${Round} size=${40} icon="stop" label="Stop" onClick=${() => act("stop", { bot: bot.id, turn: view.turn })} />`
           : phase === "listening" ? html`<${Round} size=${40} icon="up" kind="prominent" label="Send Recording" onClick=${() => act("sendRecording")} />`
           : html`<${Round} size=${40} icon="mic" label="Talk" disabled=${!view.isUsable} onClick=${() => act("talk")} />`}
         ${view.isRecording ? html`<${Round} size=${40} icon="cross" label="Cancel Recording" help="Cancel recording (Esc)" onClick=${() => act("cancelRecording")} />`

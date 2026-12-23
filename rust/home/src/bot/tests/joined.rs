@@ -882,6 +882,41 @@ async fn five_quiet_minutes_end_a_call_there() {
 
 // MARK: A lost link
 
+/// The user presses Stop just before the link breaks, so it only gets there once another reply is going on.
+#[tokio::test]
+async fn a_stop_that_comes_late_leaves_the_next_reply_alone() {
+    let shared = Shared::start(|_, _| running("One. Two.\n")).await;
+    let pc = shared.pc().await;
+    let stop =
+        |view: &Value| pc.homes.command("act", json!({"act": {"do": "stop", "bot": view["current"], "turn": view["turn"]}}));
+    shared.submit("Count to ten");
+    let first = pc.see("the first reply", |view| last_line(view) == "One. Two.").await;
+    shared.wire.turn(Mood::Silent);
+    let late = stop(&first);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    shared.answer(|_, _| done("One. Two. Three."));
+    shared.wait("the end of the first", View::can_submit).await;
+    shared.answer(|_, _| running("Red. Blue.\n"));
+    shared.submit("Name some colors");
+    shared.wait("the second reply", |view| last(view) == "Red. Blue.").await;
+    shared.wire.turn(Mood::Broken);
+    pc.until("the lost link", || pc.homes.state()["list"][0]["standing"]["is"] != "connected").await;
+    shared.wire.turn(Mood::Works);
+    pc.homes.wake();
+    assert_eq!(late.await, Ok(Value::Null));
+    let second = pc.see("the second reply there", |view| last_line(view) == "Red. Blue.").await;
+    assert_eq!((shared.now().await.phase, &second["phase"]["is"]), (Phase::Thinking, &json!("thinking")));
+    assert_ne!(first["turn"], second["turn"]);
+
+    stop(&second).await.unwrap();
+    pc.see("the end of the second", |view| view["phase"]["is"] == "ready").await;
+    // Nothing goes on that this could be for.
+    stop(&second).await.unwrap();
+    shared.answer(|_, _| done("Okay."));
+    assert_eq!(last(&shared.say("Never mind").await), "Okay.");
+}
+
 /// The link breaks now. Nothing is left of it on either side, and it all works again once there's another one.
 async fn breaks(shared: &Shared, pc: &Pc) {
     shared.wire.turn(Mood::Broken);

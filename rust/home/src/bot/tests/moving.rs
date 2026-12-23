@@ -865,7 +865,7 @@ async fn a_busy_bot_finishes_first() {
     assert_eq!(look["busy"], "GucciBot is still busy. Try again when it’s done.");
     two.begins().await;
     assert_eq!(why(&two.ends().await), "GucciBot is still busy. Try again when it’s done.");
-    two.old.world.act(Act::Stop);
+    two.old.world.stop();
     // The agent needs a moment to stop.
     let start = Instant::now();
     while !two.asks("look_at_move", "this", &two.new.id()).await.unwrap()["busy"].is_null() {

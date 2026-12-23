@@ -47,7 +47,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     act(what, { bot: bot.id, ...more });
   };
   const send = () => away ? hold(true) : after("submit");
-  const steer = (id) => after("steer", { id });
+  const steer = (id) => after("steer", { id, turn: view.turn });
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
@@ -182,7 +182,7 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
           view=${view} bot=${bot} field=${field} text=${text} />`}
         <i />
         ${view.isDictating ? html`${view.phase.is === "dictating" && html`<${SoundLevel} bot=${bot} />`}<${DictationControls} view=${view} />`
-          : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
+          : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop", { bot: bot.id, turn: view.turn })} />`
               : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
               : view.onlyShows ? null

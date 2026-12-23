@@ -109,7 +109,7 @@ async fn the_orders_in_a_reply_are_carried_out_while_its_chat_is_closed() {
 #[tokio::test]
 async fn stop_before_the_reply_does_not_send_an_answer_again() {
     let world = World::guccibot_thinks_about_the_answer().await;
-    world.act(Act::Stop);
+    world.stop();
     world.wait("quiet", View::can_submit).await;
     world.answer(replied);
     world.wait("the reply", |view| view.can_submit() && last(view) == "Blue it is.").await;
@@ -186,7 +186,7 @@ async fn the_next_answer_waits_until_the_chat_shows_the_reply_to_the_one_before(
     world.until("Waffle's turn", || !world.sent_to("w").is_empty()).await;
     world.pick_blue().await;
     world.until("the answer", || world.answers() == 1).await;
-    world.act(Act::Stop);
+    world.stop();
     world.answer(asking_both(running(""), done("Eggs.")));
     // Its chat stays free meanwhile.
     world.wait("quiet", View::can_submit).await;
@@ -241,7 +241,7 @@ async fn an_answer_does_not_wait_for_what_its_bot_does_for_another_one() {
 #[tokio::test]
 async fn an_answer_in_a_new_conversation_does_not_wait_for_one_in_the_old() {
     let world = World::guccibot_thinks_about_the_answer().await;
-    world.act(Act::Stop);
+    world.stop();
     world.wait("quiet", View::can_submit).await;
     world.act(Act::NewConversation);
     world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
@@ -302,7 +302,7 @@ async fn an_answer_goes_on_for_the_other_device_when_the_one_that_gave_it_leaves
 #[tokio::test]
 async fn stop_on_one_device_does_not_lose_an_answer_from_the_other() {
     let (world, phone) = World::guccibot_thinks_about_an_answer_from_the_phone().await;
-    world.act(Act::Stop);
+    world.stop();
     for device in [&world.desk, &phone] {
         device.wait("quiet", View::can_submit).await;
     }

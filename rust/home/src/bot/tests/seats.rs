@@ -177,7 +177,7 @@ async fn stop_steer_and_the_queue_work_from_either_device() {
     phone.act(Act::RemoveQueued { id: view.draft.queued[1].id.clone() });
     world.see("one less", |view| view.draft.queued.len() == 1).await;
     // The other device stops what this one asked for.
-    phone.act(Act::Stop);
+    phone.stop();
     for device in [&world.desk, &phone] {
         let view = device.see("the stop", |view| view.phase == Phase::Ready && view.draft.is_paused).await;
         assert_eq!(view.draft.queued[0].text, "Second");
@@ -196,6 +196,37 @@ async fn stop_steer_and_the_queue_work_from_either_device() {
     }
 }
 
+/// They can be on their way for so long that another turn goes on by then.
+#[tokio::test]
+async fn stop_and_send_now_are_only_for_the_turn_they_name() {
+    let (world, phone) = with_phone("first", at_work).await;
+    let is_at_it = |view: &View| last(view) == BUSY.trim() && view.can_steer;
+    world.submit("First");
+    let first = phone.see("the first reply", is_at_it).await.turn;
+    world.answer(|_, _| done("Okay."));
+    assert_eq!(world.see("its end", |view| view.phase == Phase::Ready).await.turn, None);
+    world.answer(at_work);
+    world.submit("Second");
+    let second = phone.see("the second reply", is_at_it).await.turn;
+    assert!(first.is_some() && second > first);
+
+    let stop = |bot: &str, turn| phone.act(Act::Stop { bot: bot.into(), turn });
+    [("first", first), ("first", None), ("z", second)].into_iter().for_each(|(bot, turn)| stop(bot, turn));
+    let send_now = |id, turn| phone.act(Act::Steer { bot: "first".into(), id, turn });
+    type_in(&phone, "first", "And this");
+    send_now(None, first);
+    let id = phone.see("the queue", |view| view.draft.queued.len() == 1).await.draft.queued[0].id.clone();
+    send_now(Some(id.clone()), first);
+    let view = phone.now().await;
+    assert_eq!((view.phase, view.turn, view.draft.queued.len(), view.draft.steering), (Phase::Thinking, second, 1, None));
+    assert_eq!(world.sent_to("main").len(), 2);
+
+    send_now(Some(id), second);
+    phone.see("the message in the reply", |view| view.draft.queued.is_empty() && texts(view).contains(&"And this")).await;
+    stop("first", second);
+    phone.see("the end", |view| view.phase == Phase::Ready).await;
+}
+
 #[tokio::test]
 async fn either_device_steers_what_the_other_asked_for() {
     let script = |_: &str, text: &str| if text.starts_with("First") { running(BUSY) } else { done("Revised.") };
@@ -210,7 +241,7 @@ async fn either_device_steers_what_the_other_asked_for() {
             type_in(&phone, "first", "Go left");
             None
         };
-        phone.act(Act::Steer { bot: "first".into(), id });
+        phone.steer(id);
         for device in [&world.desk, &phone] {
             let view = device.see("the new reply", |view| view.phase == Phase::Ready && view.lines.len() == 4).await;
             assert_eq!(texts(&view), ["First", BUSY.trim(), "Go left", "Revised."]);
