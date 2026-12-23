@@ -1,0 +1,137 @@
+name: Phone
+# The phone app, when something it's made of changes. A run started by hand also checks iOS, whatever changed.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - rust/phone/**
+      - rust/homes/**
+      - rust/link/**
+      - rust/app/ui/**
+      - rust/Cargo.lock
+      - .github/workflows/phone.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+    working-directory: rust
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.changes.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Mac minutes cost ten times as much, so iOS waits for a change to the app itself.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo ios=true >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE"
+            base=$BEFORE
+          fi
+          if git diff --name-only --no-renames "$base" HEAD | grep -qE '^rust/phone/|^\.github/workflows/phone\.yml$'; then
+            echo ios=true >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: phone-tests
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends libwebkit2gtk-4.1-dev
+      - run: cargo test -p guccibot-phone
+      - run: cargo clippy -p guccibot-phone --all-targets -- -D warnings
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: phone-android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Get tauri-cli
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o tauri-cli.tgz https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-x86_64-unknown-linux-gnu.tgz
+          echo "a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245  tauri-cli.tgz" | sha256sum -c
+          tar xf tauri-cli.tgz
+          echo "$PWD" >> "$GITHUB_PATH"
+      # Signed with a key that only this run has, so it's for trying out: the next one can't update it.
+      - run: NDK_HOME=$ANDROID_NDK_LATEST_HOME cargo tauri android build --debug --apk --target aarch64 --ci
+        working-directory: rust/phone
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GucciBot-android-debug
+          path: rust/phone/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only that it compiles. Making the app needs someone's Apple ID, as docs/phone.md says.
+  ios:
+    name: iOS
+    needs: changes
+    if: needs.changes.outputs.ios
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: phone-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy -p guccibot-phone --target aarch64-apple-ios -- -D warnings

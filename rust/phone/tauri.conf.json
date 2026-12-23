@@ -1,6 +1,6 @@
 {
   "productName": "GucciBot",
-  "version": "0.9.8",
+  "version": "../app/tauri.conf.json",
   "identifier": "dev.guccibot.phone",
   "build": { "frontendDist": "../app/ui" },
   "app": {
