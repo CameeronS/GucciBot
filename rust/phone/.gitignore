@@ -1,0 +1,3 @@
+# Written by the Tauri build. The Android project is ours, as docs/phone.md says, and the one for iOS is made on a Mac.
+/gen/schemas/
+/gen/apple/

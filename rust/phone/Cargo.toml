@@ -1,0 +1,47 @@
+[package]
+name = "guccibot-phone"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Android and iOS each load the app as their own kind of library, and `main.rs` starts the same one in a window.
+[lib]
+name = "guccibot_phone"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.23.1"
+guccibot-homes = { path = "../homes" }
+log = "0.4.35"
+percent-encoding = "2.3.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-log = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1.54.2", features = ["sync", "time"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0.0"
+keyring-core = "1.1.0"
+libc = "0.2.191"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["protected"] }
+keyring-core = "1.1.0"
+libc = "0.2.191"
+
+[dev-dependencies]
+futures-util = "0.3.34"
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "io-std", "io-util"] }
+uuid = { version = "1", features = ["v4"] }

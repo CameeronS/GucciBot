@@ -1,0 +1,22 @@
+{
+  "productName": "GucciBot",
+  "version": "0.9.8",
+  "identifier": "dev.guccibot.phone",
+  "build": { "frontendDist": "../app/ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' guccibot: http://guccibot.localhost data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png"],
+    "android": { "minSdkVersion": 28 },
+    "iOS": { "minimumSystemVersion": "16.4" }
+  },
+  "plugins": {
+    "deep-link": { "mobile": [{ "scheme": ["guccibot"], "host": "join", "appLink": false }] }
+  }
+}
