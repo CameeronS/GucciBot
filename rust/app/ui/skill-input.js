@@ -29,6 +29,9 @@ function commandAt({ value, selectionStart: caret, selectionEnd }, anywhere) {
 
 const loading = { skills: [], message: "Loading skills…" };
 
+/** What the app does itself, in home/src/bot/answering.rs. No skill can have this name. */
+const notion = { name: "notion", description: "Find and read pages, and change them once you approve." };
+
 function useSkillList(runner, lookup, isChat) {
   const [list, setList] = useState(loading);
   useLayoutEffect(() => {
@@ -65,8 +68,11 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     : command || taskSkill ? "round" : "picker";
   const list = useSkillList(runner, lookup, !!chat);
   const isSkill = (name) => list.skills.some((skill) => skill.name === name.toLowerCase());
+  // Only at the start of a message to a bot on this computer. It's there before Notion is connected, as the answer says how to.
+  const takesNotion = (from) => !!chat?.local && !chat.text.slice(0, from).trim();
+  const isCommand = (from, name) => isSkill(name) || (name === notion.name && takesNotion(from));
   const recognized = named.map(({ index, 1: name }) => ({ from: index, to: index + 1 + name.length, name }))
-    .filter(({ from, name }) => isSkill(name) || (chat.local && name === "notion" && !chat.text.slice(0, from).trim()));
+    .filter(({ from, name }) => isCommand(from, name));
   // Only one with nothing but spaces before it can have a chip that's wider than its text.
   const first = recognized[0] && /^[^\S\n]*$/.test(chat.text.slice(0, recognized[0].from)) ? recognized[0] : null;
   const [editing, setEditing] = useState(false);
@@ -90,20 +96,21 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
     }).catch(() => { if (active) setConnections(null); });
     return () => { active = false; };
   }, [botId, list, query]);
+  const offersNotion = !!command && list !== loading && takesNotion(command.from);
   const rows = useMemo(() => {
     if (query == null) return [];
     const sections = botId && botId === connections?.botId ? connections : null;
     const owned = new Set(sections?.owned.map((skill) => skill.name));
     const shared = new Set(sections?.private.map((skill) => skill.name));
-    const matches = rankSkills(list.skills, query).map(({ skill }) => {
-      const group = owned.has(skill.name) ? "Bot skills" : shared.has(skill.name) ? "Private skills" : "Skills";
+    const matches = rankSkills(offersNotion ? [...list.skills, notion] : list.skills, query).map(({ skill }) => {
+      const group = skill === notion ? "Plugins" : owned.has(skill.name) ? "Bot skills" : shared.has(skill.name) ? "Private skills" : "Skills";
       return {
         key: skill.name, name: skill.name, prefix: "/", detail: skill.description,
-        group: query ? null : group, icon: html`<${Icon} name="cube" size=${16} />`,
+        group: query ? null : group, icon: html`<${Icon} name=${skill === notion ? "plug" : "cube"} size=${16} />`,
       };
     });
-    return query ? matches : groupSuggestions(matches, recentSuggestions(botId, "skill"), ["Bot skills", "Private skills", "Skills"]);
-  }, [list, query, botId, connections]);
+    return query ? matches : groupSuggestions(matches, recentSuggestions(botId, "skill"), ["Bot skills", "Private skills", "Skills", "Plugins"]);
+  }, [list, query, botId, connections, offersNotion]);
   const weekly = !!chat && weeklyRun.exec(chat.text);
   const isDone = !!command && command.caret === command.to && recognized.some(({ from }) => from === command.from)
     && rows.every((row) => row.name === query);
@@ -114,7 +121,7 @@ export function useSkills({ field, runner, chat, taskSkill, botId }) {
   const insert = ({ name }) => {
     const input = field.current, { from, caret, to } = command;
     // What follows a new "/" stays, but a skill that's there already is replaced.
-    const end = isSkill(input.value.slice(from + 1, to)) ? to : caret, next = input.value[end] ?? "";
+    const end = isCommand(from, input.value.slice(from + 1, to)) ? to : caret, next = input.value[end] ?? "";
     input.focus();
     input.setSelectionRange(from, end + (next === " " ? 1 : 0));
     document.execCommand("insertText", false, `/${name}${next !== " " && (/\s/.test(next) || closing.test(next)) ? "" : " "}`);
