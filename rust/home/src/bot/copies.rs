@@ -46,16 +46,16 @@ struct Machine {
 }
 
 impl Ledger {
-    /// The other computer that a bot lives on: the one that made it, and for the first bot the one with the oldest chat.
+    /// The computer that a bot lives on: the one that made it, and for the first bot the one with the oldest chat. None when
+    /// the older version didn't know, or had forgotten that computer.
     fn home(&self, bot: &str) -> Option<&str> {
-        let home = if bot == FIRST_ID {
+        if bot == FIRST_ID {
             let own = self.since.iter().map(|since| (since, &self.machine));
             let claims = own.chain(self.claims.iter().map(|(machine, since)| (since, machine)));
-            claims.filter_map(|(since, machine)| Some((since.parse::<Timestamp>().ok()?, machine))).min()?.1
+            claims.filter_map(|(since, machine)| Some((since.parse::<Timestamp>().ok()?, machine.as_str()))).min().map(|it| it.1)
         } else {
-            &self.cards.iter().find(|card| card.id == bot)?.made.by
-        };
-        (*home != self.machine).then_some(home)
+            self.cards.iter().find(|card| card.id == bot).map(|card| card.made.by.as_str())
+        }
     }
 
     fn label(&self, machine: &str) -> &str {
@@ -81,8 +81,9 @@ pub fn carry_over(saved: &mut Map<String, Value>) {
     for bot in bots {
         let id = bot.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
         let is_far = bot.remove("home").is_some_and(|home| !home.is_null() && !nodes.contains(&&home));
-        let home = match &ledger {
-            Some(ledger) => ledger.home(&id).map(|machine| ledger.label(machine)),
+        let known = ledger.as_ref().and_then(|ledger| Some((ledger, ledger.home(&id)?)));
+        let home = match known {
+            Some((ledger, home)) => (home != ledger.machine).then(|| ledger.label(home)),
             None => is_far.then_some(SOME_COMPUTER),
         };
         if is_far {
@@ -160,6 +161,28 @@ mod tests {
         (potato["home"], potato["thread"]) = ("mac".into(), "potato-on-mac".into());
         carry_over(&mut saved);
         assert_eq!(saved, done);
+    }
+
+    /// The older version forgot what it knew of a computer whose GucciBot was set up again, and ran no rounds of a bot with
+    /// its thread elsewhere.
+    #[test]
+    fn a_bot_with_its_thread_elsewhere_is_a_copy_when_the_ledger_doesnt_know_it() {
+        let mut saved: Map<String, Value> = serde_json::from_str(PC).unwrap();
+        saved["sync"]["claims"] = json!({});
+        saved["sync"].as_object_mut().unwrap().remove("since");
+        saved["sync"]["cards"].as_array_mut().unwrap().retain(|card| card["id"] != "potato");
+        carry_over(&mut saved);
+        let there = "another computer";
+        assert_eq!(saved["livesOn"], json!({"bugsy": there, "egg": "Mac", "first": there, "potato": there}));
+    }
+
+    /// Such as one sent to a guccibot-node that was taken off the list since. No other computer runs its rounds.
+    #[test]
+    fn a_bot_made_here_is_never_a_copy() {
+        let mut saved: Map<String, Value> = serde_json::from_str(PC).unwrap();
+        saved["environments"] = json!([]);
+        carry_over(&mut saved);
+        assert!(saved["livesOn"].get("w").is_none());
     }
 
     #[test]
