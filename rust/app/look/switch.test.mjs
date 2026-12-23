@@ -200,7 +200,8 @@ function walk(steps) {
       else if (step.offer) state.others.offer(step.offer);
       else if (step.labels) kept[step.labels] = [...document.querySelectorAll("button, input, h3, .row, .hint")].filter((it) => it.checkVisibility()).map((it) => `${words(it)} ${it.innerText}`).join(" | ").replace(/\s+/g, " ");
       else if (step.write) {
-        const field = document.querySelector('[aria-label="Message"]');
+        // For a moment after the start, nobody can write next to a page that's open.
+        const field = await until(() => document.querySelector('[aria-label="Message"]:not([inert] *)'), "message field");
         field.focus();
         field.select();
         document.execCommand("insertText", false, step.write);
