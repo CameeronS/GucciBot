@@ -75,13 +75,14 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     // It's still in the field, so there's nothing to tell yet.
     tryAct("type", { bot: bot.id, text }).catch(() => { typed.current = true; });
   };
-  // Its home is back.
+  // Its home is back. One that just started takes a moment before it can have a message.
+  const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
-    if (away) return;
+    if (!isBack) return;
     if (isHeld) after("submit");
     else if (typed.current) type(text);
     hold(false);
-  }, [!away]);
+  }, [isBack]);
 
   useLayoutEffect(() => {
     grow(field.current, most);
@@ -131,7 +132,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
   };
 
   return html`<div class="composer">
-    <div class="held" role="status">${isHeld && away?.isShown && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away.name} is back.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
+    <div class="held" role="status">${isHeld && (away ? away.isShown : !view.canSubmit) && html`<${Icon} name="clock" size=${13} /><span>Sends when ${away ? `${away.name} is back` : `${bot.name} is ready`}.</span><button class="link" onClick=${() => { hold(false); field.current.focus(); }}>Don’t send</button>`}</div>
     ${draft.isSending && html`<div class="sending" role="status"><${Spinner} size=${14} label="Sending" />Sending to ${contact?.name ?? bot.name}…</div>`}
     ${draft.queued.length > 0 && html`<section class="queue" data-paused=${draft.isPaused} aria-label="Queued messages">
       <div><${Icon} name=${draft.isPaused ? "pause" : "chat"} size=${14} /><strong>${draft.isPaused ? "Queue paused" : "Queued"} · ${draft.queued.length}</strong>

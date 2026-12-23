@@ -97,7 +97,10 @@ function pretendPlugins({ seed, standIn, outlookCards }, devices, { plugins: how
     return () => heard[name].delete(then);
   };
   window.initialPanel = page;
-  window.app = { state, calls };
+  window.app = { state, calls, show(changes) {
+    Object.assign(state.view, changes);
+    tell("view", shown());
+  } };
   window.__TAURI__ = {
     core: { convertFileSrc: (path) => path, async invoke(command, args) {
       if (command === "view") return structuredClone(shown());
@@ -177,6 +180,7 @@ function walk(steps) {
         place.dispatchEvent(new Event("scroll"));
       }
       else if (step.standing) state.others.stand(step.standing);
+      else if (step.view) window.app.show(step.view);
       else if (step.arrive) state.others.arrive();
       else if (step.knock) state.others.knock();
       else if (step.offer) state.others.offer(step.offer);
@@ -1865,6 +1869,16 @@ test("while the home can't be reached the chat stays readable, and a message wai
   assert.match(it.trying.text, /Can’t reach Cameron’s MacBook/, "another try doesn't change the words");
   assert.doesNotMatch(it.back.text, /Can’t reach|Sends when/);
   assert.deepEqual(acts(it).slice(-2), [["type", { bot: potato, text: "Is dinner ready?" }], ["submit", { bot: potato }]]);
+});
+
+test("a message that waited goes out once a home that started again can take it", { skip }, async () => {
+  const back = { standing: { is: "connected", route: "local" } };
+  const it = await visit([{ standing: away }, { write: "Are you back yet?" }, "Send Message", { view: { canSubmit: false } }, back, { wait: 100 }, { read: "starting" }, { view: { canSubmit: true } }, { wait: 100 }, { read: "ready" }],
+    { page: null, homes: "elsewhere" });
+  assert.match(it.starting.text, /Sends when Potato is ready\./);
+  assert.equal(it.starting.fields.Message, "Are you back yet?");
+  assert.doesNotMatch(it.ready.text, /Sends when/);
+  assert.deepEqual(acts(it), [["type", { bot: potato, text: "Are you back yet?" }], ["submit", { bot: potato }]], "nothing goes out before that");
 });
 
 test("a home that refuses says why and what to do", { skip }, async () => {
