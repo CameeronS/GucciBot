@@ -52,7 +52,7 @@ impl Bots {
             if state.current() == bot {
                 state.add_line(Kind::Note, &note, vec![]);
             }
-            state.answers.add(Answer { to: bot.clone(), from: "GucciBot".into(), text, heard: Heard::Question });
+            state.answers.add(Answer::new(bot, "GucciBot", text, Heard::Question));
         }
         self.save();
     }

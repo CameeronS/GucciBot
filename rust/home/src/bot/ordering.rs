@@ -154,12 +154,7 @@ impl Bots {
                         this.change().exchanges += 1;
                         let report = crate::usage::snapshot(&this.setup.t3_home).await;
                         if this.restarts_of(&speaker) == before {
-                            this.change().answers.add(Answer {
-                                to: speaker.clone(),
-                                from: "GucciBot".into(),
-                                text: report.text,
-                                heard: Heard::Usage,
-                            });
+                            this.change().answers.add(Answer::new(&speaker, "GucciBot", report.text, Heard::Usage));
                         }
                     }
                     Order::Back => {
@@ -464,7 +459,7 @@ impl Bots {
             let text = this.ask_another(&message, &sender, &[], &receiver, &input).await;
             if this.restarts_of(&sender.id) == before {
                 this.notice(&sender.id, Attention::Message);
-                this.change().answers.add(Answer { to: sender.id, from: receiver.name, text, heard: Heard::Answer });
+                this.change().answers.add(Answer::new(&sender.id, &receiver.name, text, Heard::Answer));
             }
             this.look_again();
             this.speak_up_when_quiet();
@@ -483,7 +478,7 @@ impl Bots {
             let text = found.unwrap_or_else(|error| format!("Its conversation couldn't be read: {error}"));
             if this.restarts_of(&speaker) == before {
                 this.notice(&speaker, Attention::Message);
-                this.change().answers.add(Answer { to: speaker, from: bot.name, text, heard: Heard::Conversation });
+                this.change().answers.add(Answer::new(&speaker, &bot.name, text, Heard::Conversation));
             }
             this.look_again();
             this.speak_up_when_quiet();

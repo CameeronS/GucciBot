@@ -1,6 +1,7 @@
 //! Types to the real app, which talks to a stand-in T3 Code here, and looks at what the screens show and at what
 //! reached T3 Code.
 
+mod answers;
 mod archive;
 mod bundle;
 mod connecting;
@@ -81,6 +82,8 @@ struct Threads {
     /// Keeps whoever sends something waiting. Needs a runtime with more than one thread.
     is_slow: AtomicBool,
     is_failing: AtomicBool,
+    /// The next message that starts like this doesn't get there, unless it's empty.
+    fails_once: Mutex<&'static str>,
     is_signed_out: AtomicBool,
     /// The sign-in runs out right after this thread accepted a message.
     expires_with: Mutex<&'static str>,
@@ -149,7 +152,12 @@ impl Threads {
                         }
                     });
                 }
-                if self.is_failing.load(SeqCst) {
+                let is_unlucky = {
+                    let mut start = self.fails_once.lock().unwrap();
+                    let is_it = !start.is_empty() && args["message"].as_str().is_some_and(|message| message.starts_with(*start));
+                    is_it && !std::mem::take(&mut *start).is_empty()
+                };
+                if is_unlucky || self.is_failing.load(SeqCst) {
                     return Some((503, JSON, String::new()));
                 }
                 let mut sent = self.sent.lock().unwrap();
@@ -381,6 +389,7 @@ impl World {
             sent: Mutex::default(),
             is_slow: false.into(),
             is_failing: false.into(),
+            fails_once: Mutex::default(),
             is_signed_out: false.into(),
             expires_with: Mutex::default(),
             mac: Mutex::default(),
