@@ -27,3 +27,15 @@ gets it. It arrives once, when Studio is back.
 ## Two computers
 
 `two-computers-*.png` are from a test copy on a Windows PC that joined one on a Mac over the local network.
+
+## Moving the bots
+
+`moving-01` to `moving-10`, all from the same run. Pictures of both windows have Studio on the left.
+
+| | |
+| --- | --- |
+| 01, 02 | Potato's rule, round, picture and skill, and what the user reads before the move |
+| 03, 04 | On the way, and Studio quit halfway: nothing has changed |
+| 05 to 07 | They live on the laptop. The round that was due on the way ran once, and Studio has a copy that says where they are |
+| 08, 09 | On the way back Studio quit again, and they stay on the laptop |
+| 10 | Back on Studio, with the laptop's own bot |
