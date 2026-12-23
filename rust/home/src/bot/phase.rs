@@ -45,7 +45,17 @@ impl Bots {
         {
             let state = &mut *self.change();
             state.chats.values_mut().for_each(|chat| chat.work = None);
-            state.start = start;
+            // It counts once the bots are no longer held.
+            #[cfg(feature = "direct")]
+            if let Some(hold) = &mut state.hold {
+                hold.before = start;
+            } else {
+                state.start = start;
+            }
+            #[cfg(not(feature = "direct"))]
+            {
+                state.start = start;
+            }
         }
         self.change_all(|own| {
             own.stops_doing();

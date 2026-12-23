@@ -1802,7 +1802,7 @@ pub(crate) fn rules_for_retry(message: &str) -> Option<&str> {
 }
 
 /// What the user said in a message, or nothing when it's one the app or another bot sent.
-pub(crate) fn user_words(message: &str) -> Option<&str> {
+pub fn user_words(message: &str) -> Option<&str> {
     if OPENINGS.iter().any(|prefix| message.starts_with(prefix))
         || message.starts_with(INSTRUCTIONS_CHANGED)
         || message.starts_with(RULES_CHANGED)

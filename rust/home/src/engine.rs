@@ -50,6 +50,11 @@ impl Engine for Home {
     fn keep_only(&self, devices: &[String]) {
         Home::keep_only(self, devices.to_vec());
     }
+
+    #[cfg(feature = "direct")]
+    fn step(&self, step: guccibot_homes::moving::Step) -> BoxFuture<'static, Outcome> {
+        self.move_step(step).boxed()
+    }
 }
 
 impl guccibot_homes::Seat for Seat {

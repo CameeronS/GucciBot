@@ -57,6 +57,8 @@ pub struct Settings {
     pub gmail: Option<super::mail::Saved>,
     #[cfg(feature = "direct")]
     pub outlook: Option<super::mail::Saved>,
+    #[cfg(feature = "direct")]
+    pub moves: Option<super::moving::Moves>,
     /// The seats of the other devices, by their id. The home's own is in the keys above, as it always was.
     pub seats: Option<BTreeMap<String, Seat>>,
     /// What this version knows nothing of. Another one saved it, and may be the next to run.
@@ -155,6 +157,8 @@ impl Settings {
             gmail: take(&mut saved, "gmail", &mut is_whole),
             #[cfg(feature = "direct")]
             outlook: take(&mut saved, "outlook", &mut is_whole),
+            #[cfg(feature = "direct")]
+            moves: take(&mut saved, "moves", &mut is_whole),
             seats: take(&mut saved, "seats", &mut is_whole),
             rest: Map::new(),
         };
@@ -167,6 +171,12 @@ impl Settings {
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
         write_whole(file, &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// The same, for what must still be so after the power went out.
+    #[cfg(feature = "direct")]
+    pub fn save_for_good(&self, file: &Path) -> io::Result<()> {
+        guccibot_core::lasting::write(file, &serde_json::to_vec_pretty(self)?)
     }
 }
 
@@ -247,6 +257,8 @@ impl Settings {
             gmail: None,
             #[cfg(feature = "direct")]
             outlook: None,
+            #[cfg(feature = "direct")]
+            moves: None,
             seats: None,
             rest: Map::new(),
         }

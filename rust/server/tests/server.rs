@@ -211,6 +211,7 @@ async fn a_device_joins_and_uses_its_bots() {
         secrets: HomesSecrets::default(),
         save_file: Box::new(|_| Ok(())),
         save_secrets: Box::new(|_| Ok(())),
+        sound: None,
         tell: Box::new(|_| ()),
     });
     laptop.command("join_home", json!({"code": computer.invite()})).await.unwrap();

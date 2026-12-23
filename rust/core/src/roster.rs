@@ -220,8 +220,12 @@ impl Roster {
 
     /// The bot with this name, whatever its case or accents.
     pub fn named(&self, name: &str) -> Option<&Profile> {
+        self.all_named(name).next()
+    }
+
+    pub fn all_named(&self, name: &str) -> impl Iterator<Item = &Profile> {
         let name = plain(name);
-        self.bots.iter().find(|bot| plain(&bot.name) == name)
+        self.bots.iter().filter(move |bot| plain(&bot.name) == name)
     }
 
     pub fn choose(&mut self, id: &str) {
@@ -239,6 +243,17 @@ impl Roster {
         new.color = (0..COLORS).find(|color| self.bots.iter().all(|bot| bot.color != *color)).unwrap_or(self.bots.len() % COLORS);
         self.bots.push(new);
         self.bots.last_mut().unwrap()
+    }
+
+    /// Puts in a bot from another home as it is, in the place of the one with its id if there is one.
+    pub fn take_in(&mut self, bot: Profile, group: Option<Group>) {
+        if let Some(group) = group.filter(|new| self.groups.iter().all(|group| group.id != new.id)) {
+            self.groups.push(group);
+        }
+        match self.get_mut(&bot.id) {
+            Some(known) => *known = bot,
+            None => self.bots.push(bot),
+        }
     }
 
     /// The last bot always stays.

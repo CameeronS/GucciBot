@@ -38,6 +38,23 @@ network the link also works without the internet. Each code works once.
 If `guccibot-server status` says after **Devices** that they only find this computer on its own network, a device has to be on
 that network too, or on the same private one such as Tailscale's.
 
+## Take your bots along
+
+If you already have bots on your Mac or PC, you can move them here. Join that computer first, as above. Then open **Settings →
+Devices** there. Your own bots have to be the ones you see. If they aren't, choose **Use** next to **This computer**. Next to
+this home, choose **Move my bots there…**. A window says what goes and what doesn't before anything happens.
+
+- **They take along** their chats, also the archived ones and those from T3 Code, and their rules, rounds, notes and skills.
+  Bots that live here already stay as they are.
+- **They don't take along** your secrets, your sign-ins and the files in their folders. The window names the secrets and
+  services to add here again. Sign in to Claude Code or Codex on this computer, or a bot can't answer.
+- **While they move**, nobody can talk to them. If a bot is still busy, let it finish first.
+- **Afterwards** they only work here. Your old computer keeps a copy of their chats for you to read.
+- **If something goes wrong**, such as a lost connection or a full disk, they stay where they were or arrive a little later.
+  Leave GucciBot open on your computer until it says that they live here.
+
+To move them back, use this home on your computer and choose **Move my bots here…** next to **This computer**.
+
 ## Look after it
 
 | | |

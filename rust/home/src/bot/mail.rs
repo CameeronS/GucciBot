@@ -214,6 +214,19 @@ impl State {
         self.mailboxes[service].saved.seen.clear();
     }
 
+    pub(super) fn may_use_mail(&self, service: Service, bot: &str) -> bool {
+        self.mailboxes[service].lets(bot)
+    }
+
+    pub(super) fn let_use_mail(&mut self, service: Service, bot: &str, on: bool) {
+        self.change_mail(service, |mailbox| {
+            mailbox.saved.withheld.retain(|it| it != bot);
+            if !on {
+                mailbox.saved.withheld.push(bot.into());
+            }
+        });
+    }
+
     /// The bot is gone.
     pub(super) fn forget_mail_of(&mut self, bot: &str) {
         for service in Service::ALL {

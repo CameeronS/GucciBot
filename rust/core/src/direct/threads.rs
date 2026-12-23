@@ -1,3 +1,5 @@
+mod carried;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs, io,
@@ -20,6 +22,8 @@ use tokio::{
     time::{Instant, timeout},
 };
 use uuid::Uuid;
+
+pub use carried::{Carried, read_whole};
 
 use super::{
     Agent, Command, DECLINED, Ending, Errand, Fleet, Gate, Happening, Opening, RUN_WITH_SECRETS, Reply, Request, Secrets,

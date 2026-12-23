@@ -18,6 +18,8 @@ mod icon;
 mod listening;
 #[cfg(feature = "direct")]
 mod mail;
+#[cfg(feature = "direct")]
+mod moving;
 mod news;
 #[cfg(feature = "direct")]
 mod notion;
@@ -337,6 +339,8 @@ impl Home {
                 group: saved.group,
                 skills: saved.skills.unwrap_or_default(),
                 others_settings: saved.rest,
+                #[cfg(feature = "direct")]
+                moves: saved.moves.unwrap_or_default(),
                 ..State::new(view)
             };
             #[cfg(feature = "direct")]
@@ -352,6 +356,8 @@ impl Home {
                 state: RefCell::new(state),
                 seats: RefCell::default(),
                 shelf: Default::default(),
+                #[cfg(feature = "direct")]
+                steps: Default::default(),
             });
             LocalSet::new().block_on(&runtime, async move {
                 let publisher = bots.clone();
@@ -593,6 +599,12 @@ struct State {
     policy: Arc<Mutex<permissions::Policy>>,
     #[cfg(feature = "direct")]
     mailboxes: crate::mail::Both<mail::Mailbox>,
+    /// Where the bots went, and which ones came.
+    #[cfg(feature = "direct")]
+    moves: moving::Moves,
+    /// While the bots are about to leave for another home.
+    #[cfg(feature = "direct")]
+    hold: Option<moving::Hold>,
     /// What other versions of GucciBot saved and this one knows nothing of.
     others_settings: serde_json::Map<String, Value>,
     skills: skills::Library,
@@ -658,6 +670,10 @@ impl State {
             policy: Arc::default(),
             #[cfg(feature = "direct")]
             mailboxes: Default::default(),
+            #[cfg(feature = "direct")]
+            moves: Default::default(),
+            #[cfg(feature = "direct")]
+            hold: None,
             others_settings: Default::default(),
             skills: Default::default(),
             models: vec![],
@@ -814,6 +830,9 @@ struct Bots {
     seats: RefCell<Vec<Rc<Sitting>>>,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
     shelf: tokio::sync::Mutex<()>,
+    /// The same for the steps of a move to or from another home.
+    #[cfg(feature = "direct")]
+    steps: tokio::sync::Mutex<()>,
 }
 
 fn not_running() -> Error {
@@ -1055,61 +1074,65 @@ impl Bots {
     }
 
     fn try_save(&self) -> std::io::Result<()> {
-        let settings = {
-            let state = self.now();
-            #[cfg(feature = "direct")]
-            let (mut roster, direct) = state.saved();
-            #[cfg(not(feature = "direct"))]
-            let mut roster = state.view.roster.clone();
-            let (mut likes, mut seats) = (state.likes.clone(), state.seats_saved.clone());
-            for seat in &*self.seats.borrow() {
-                let own = seat.own();
-                match &seat.id {
-                    DeviceId::Home => {
-                        roster.choose(&own.current);
-                        likes = own.likes.clone();
-                    }
-                    DeviceId::Linked(id) => {
-                        seats.insert(id.clone(), settings::Seat { bot: Some(own.current.clone()), likes: own.likes.clone() });
-                    }
-                }
-            }
-            Settings {
-                bots: Some(roster),
-                skills: Some(state.skills.clone()),
-                pause: Some(likes.pause),
-                speed: Some(state.view.speed),
-                speaks_up: Some(likes.speaks_up),
-                shows_in_tray: Some(likes.shows_in_tray),
-                theme: Some(likes.theme),
-                app_icon: Some(likes.app_icon),
-                keeps_ready: Some(likes.keeps_ready),
-                alerts: Some(state.view.alerts),
-                attention: Some(state.view.attention.clone()),
-                shortcut: Some(likes.shortcut),
-                watches: state.watches.clone(),
-                news: Some(state.news.waiting().to_vec()),
-                question: state.view.question.clone(),
-                replies: Some(state.view.replies.clone()),
-                labels: Some(state.labels.clone()),
-                group: state.group.clone(),
-                lives_on: Some(state.view.lives_on.clone()),
-                #[cfg(feature = "direct")]
-                direct: Some(direct),
-                #[cfg(feature = "direct")]
-                computer: Some(state.view.agents.computer),
-                #[cfg(feature = "direct")]
-                gmail: Some(state.mailboxes.gmail.saved()),
-                #[cfg(feature = "direct")]
-                outlook: Some(state.mailboxes.outlook.saved()),
-                seats: Some(seats),
-                rest: state.others_settings.clone(),
-            }
-        };
+        let settings = self.settings();
         // Whatever changed, the gate goes by it from now on.
         #[cfg(feature = "direct")]
         self.refresh_policy();
         settings.save(&self.setup.settings())
+    }
+
+    fn settings(&self) -> Settings {
+        let state = self.now();
+        #[cfg(feature = "direct")]
+        let (mut roster, direct) = state.saved();
+        #[cfg(not(feature = "direct"))]
+        let mut roster = state.view.roster.clone();
+        let (mut likes, mut seats) = (state.likes.clone(), state.seats_saved.clone());
+        for seat in &*self.seats.borrow() {
+            let own = seat.own();
+            match &seat.id {
+                DeviceId::Home => {
+                    roster.choose(&own.current);
+                    likes = own.likes.clone();
+                }
+                DeviceId::Linked(id) => {
+                    seats.insert(id.clone(), settings::Seat { bot: Some(own.current.clone()), likes: own.likes.clone() });
+                }
+            }
+        }
+        Settings {
+            bots: Some(roster),
+            skills: Some(state.skills.clone()),
+            pause: Some(likes.pause),
+            speed: Some(state.view.speed),
+            speaks_up: Some(likes.speaks_up),
+            shows_in_tray: Some(likes.shows_in_tray),
+            theme: Some(likes.theme),
+            app_icon: Some(likes.app_icon),
+            keeps_ready: Some(likes.keeps_ready),
+            alerts: Some(state.view.alerts),
+            attention: Some(state.view.attention.clone()),
+            shortcut: Some(likes.shortcut),
+            watches: state.watches.clone(),
+            news: Some(state.news.waiting().to_vec()),
+            question: state.view.question.clone(),
+            replies: Some(state.view.replies.clone()),
+            labels: Some(state.labels.clone()),
+            group: state.group.clone(),
+            lives_on: Some(state.view.lives_on.clone()),
+            #[cfg(feature = "direct")]
+            direct: Some(direct),
+            #[cfg(feature = "direct")]
+            computer: Some(state.view.agents.computer),
+            #[cfg(feature = "direct")]
+            gmail: Some(state.mailboxes.gmail.saved()),
+            #[cfg(feature = "direct")]
+            outlook: Some(state.mailboxes.outlook.saved()),
+            #[cfg(feature = "direct")]
+            moves: Some(state.moves.clone()),
+            seats: Some(seats),
+            rest: state.others_settings.clone(),
+        }
     }
 
     // MARK: Connection

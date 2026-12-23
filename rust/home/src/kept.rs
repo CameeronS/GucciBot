@@ -7,13 +7,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use guccibot_core::place::COMPUTER;
+use guccibot_core::{lasting, place::COMPUTER};
 use guccibot_homes::{HomesFile, HomesSecrets, HostFile, HostSecrets, Outcome, Save, link::Relay};
 use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    bot::write_whole,
     stand_in,
     vault::{System, Vault},
 };
@@ -126,7 +125,7 @@ where
                 *first = None;
             }
             let data = serde_json::to_vec_pretty(file).map_err(|error| error.to_string())?;
-            write_whole(&path, &data).map_err(|error| format!("Couldn’t save that: {error}"))
+            lasting::write(&path, &data).map_err(|error| format!("Couldn’t save that: {error}"))
         }),
         save_secrets: Box::new(move |secrets| {
             let mut first = first.lock().unwrap();

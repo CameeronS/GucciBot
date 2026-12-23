@@ -345,7 +345,10 @@ impl Guest {
             }
             Some(Way::Host) => {
                 let (host, what) = (self.host.clone(), what.to_string());
-                self.change(id, move |_| async move { host.command(&what, with).await }.boxed());
+                // Its answers are too big to remember, and it can be done twice.
+                let is_step = what == "move_step";
+                let begin = move |_: &Self| async move { host.command(&what, with).await }.boxed();
+                if is_step { self.start(id, false, begin) } else { self.change(id, begin) }
             }
             Some(Way::Bytes) => self.give(id, what, &with),
             other => self.refuse_way(id, what, other),

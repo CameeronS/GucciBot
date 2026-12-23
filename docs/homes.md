@@ -331,11 +331,79 @@ What the home says:
 | | |
 | --- | --- |
 | `host.json`, next to `settings.json` | This computer as a home: its name, port and devices |
-| `homes.json`, next to it | The homes this computer knows, and which one is in use |
+| `homes.json`, next to it | The homes this computer knows, which one is in use, and a move that isn't over |
 | The secrets `host` and `homes`, with the other ones | Their keys and tokens. They're made with the first thing that's saved, so whoever never joins anything has none |
 
 `GUCCIBOT_RELAY` gives another relay than the usual one. There is no usual one yet, so until then a typed code needs this,
 and a link works on the same network.
+
+## Moving the bots
+
+The user can take all bots of the home in use to another one, from the Devices page. It never happens by itself. The
+window that asks for it has to reach both homes, so it does the work: `rust/homes/src/homes/moving.rs` asks each home for
+one step after the other, `rust/homes/src/moving.rs` has the steps, and `rust/home/src/bot/moving.rs` does them.
+
+What goes is one text with every bot that lives in the old home: everything in its settings, its icon, notes, skills,
+reports of rounds, archived chats and its chat as the user can read it now, whatever ran it. A chat in T3 Code is read
+there. An agent's session only works on its own computer, so each bot gets a new conversation that is handed the old chat,
+as when the user changes the agent. Secrets, sign-ins and the files in folders stay. Folders go as text, and the user reads
+once which ones the new home doesn't have.
+
+| Step | Home | What it does |
+| --- | --- | --- |
+| `look` | both | Says what would go, what the user has to add again, and why it can't be now |
+| `pack` | old | Refuses while a bot, a round or a call is busy. Then holds the bots: nobody can talk to them and no round begins |
+| `read`, `write` | old, new | Carry the text in pieces of 512 KB, up to 512 MB in all. The new home keeps them in `moving/<id>.part` |
+| `save` | new | Checks size, hash and that it can read all of it, and writes it to the disk for good |
+| `leave` | old | Checks that nothing about the bots changed, and gives them away in one save of its settings (`livesOn`) |
+| `hasLeft` | old | Whether it did that |
+| `open` | new | Lets the bots live there, in one save of its settings. Or it says that they never will |
+| `end` | both | Tidies up. Without `moved` the bots live in the old home again |
+
+**Why no bot can get lost, or live in both.**
+
+- Until `save` is done the old home has changed nothing. Whatever fails before, the bots there go on, and the new home
+  throws away what it got. The same goes for a stop by the user. A home that hears nothing for 5 minutes lets its bots go on.
+- Between `leave` and `open` they live in neither, and both homes have all of it on the disk. The device noted the move in
+  `homes.json` before `leave`. It asks both homes every 3 seconds until each has said how it ended, also after a restart.
+- `leave` and `open` are one save each. A power cut leaves the settings from before or from after, and nothing else.
+- When the new home says that they never will live there, such as with a full disk, it forgets the text first. Only then
+  the old home takes its bots back.
+- Each step can come twice, as an answer can get lost. The second time changes nothing and answers the same. Both homes
+  remember the last 20 moves.
+- A whole text waits in the new home for a week at least. If a later move clears it away, the new home says that they never
+  will live there, and the bots go on in the old one.
+- A round that was due while the bots were held runs once, right after, where they then live.
+
+**Who is who there.** A bot has the same id everywhere. One that already lives in the new home stays as it is and isn't
+added again. A copy there becomes the bot, which is how moving back works: its chat goes on with what happened meanwhile.
+Every home has a first bot with the id `first`, so elsewhere it goes by an id of its own (`moves.firstAs`). The first bot of
+a home gives way if nobody ever talked to it. A name that's taken gets a number, such as "Waffle 2".
+
+**What it opens up.** `move_step` lets a joined device read the bots' chats and settings, and put bots there. It can do
+both by talking to them already. A step has no path in it, only the id of the move, which has to be 32 hex digits.
+
+`moving` is `null`, or how it goes, with `from` and `to` as `this` or an id in `list`:
+
+```jsonc
+{ "is": "packing" }
+{ "is": "sending", "part": 0.4 }                          // of 1
+{ "is": "finishing" }                                     // it can't be stopped any more
+{ "is": "waiting", "why": "…" }                           // a home doesn't answer. It goes on by itself
+{ "is": "done", "missing": ["/home/me/shop"] }            // the folders that aren't there
+{ "is": "failed", "why": "…" }                            // nothing has changed
+```
+
+- **`look_at_move`** answers with `bots`, `staying` (only copies), `busy`, `secrets`, `services`, `partly` (whose chat in T3
+  Code can't be read to the end now) and `otherClock` (rounds go by another time zone there). `move_bots` needs
+  `partly: true` when the user moves without the rest.
+- **`end_move`** stops it while it's `packing` or `sending`, and clears away how it ended. Later it fails.
+- When it's `done`, the window goes to the new home if it still showed the old one.
+- **Forgetting a home** in a move fails while it can be reached. When it's gone for good and the bots were going there from
+  this computer, they live here again. If they did arrive, they now live in both, and the page says so before.
+
+What still can go wrong: if the device that does the moving is gone for good between `leave` and `open`, the bots are copies
+in the old home and saved, but not opened, in the new one. Their chats can be read in the old one.
 
 ## What the page is told
 
@@ -358,6 +426,7 @@ and answers the command `homes` with the same:
   "joining": null,               // { "is": "asking" }, { "is": "joined", "id": "…" }, { "is": "failed", "why": "…" }
   "offered": null,               // a "guccibot://join/…" link that something outside GucciBot opened
   "account": null,               // see below
+  "moving": null,                // see "Moving the bots"
   "asks": []                     // who wants to join the home in use, or this computer:
              // { "id": "…", "home": "this", "name": "…", "platform": "windows", "at": "…", "code": "R8TW-3HNC", "until": "…" }
 }
@@ -378,6 +447,8 @@ null                                                      // no way to sign in: 
 
 Commands: `homes`, `invite_device`, `cancel_invite`, `join_home { code }`, `use_home { id }`, `forget_home { id }`,
 `rename_here { name }`, `remove_device { id }`, `share_here { on }`.
+
+For moving the bots: `look_at_move { from, to }`, `move_bots { from, to, partly }`, `end_move`.
 
 For the account: `send_code { email }`, `enter_code { code }`, `cancel_sign_in`, `sign_out`, `delete_account`,
 `end_sign_in { id }` (another device's), `add_home { id }`, `drop_home { id }`, `ask_home { id }`, `cancel_ask`. For who
