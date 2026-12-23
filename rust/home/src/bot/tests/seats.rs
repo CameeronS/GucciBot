@@ -777,6 +777,65 @@ async fn words_said_while_the_bot_answers_the_other_device_wait() {
     }
 }
 
+/// Whoever asked went to another chat. The one who stayed talks with the same bot, and didn't ask this.
+#[tokio::test]
+async fn a_reply_to_someone_who_moved_on_is_only_shown() {
+    let (world, phone) = with_phone("first", at_work).await;
+    phone.call().await;
+    phone.tell("Tell me a story.").await;
+    world.see("the bot at work", |view| last(view) == BUSY.trim()).await;
+    world.submit("What's for dinner?");
+    world.see("the wait", |view| view.draft.queued.len() == 1).await;
+    world.act(switch("w"));
+    world.wait("Waffle", |view| is_called(view, "Waffle")).await;
+    world.answer(|_, message| done(if message.starts_with("What's") { "Pizza." } else { "One moment.\nThe end." }));
+    phone.hears("The end.").await;
+    let view = phone.see("the reply", |view| last(view) == "Pizza." && view.phase == Phase::Listening).await;
+    assert!(texts(&view).contains(&"What's for dinner?"));
+    assert_eq!((phone.times_heard("Pizza."), world.pretend.heard().len()), (0, 0));
+    // What they say from now on is answered aloud as before.
+    phone.tell("Tell me that again.").await;
+    phone.until("the next reply", || phone.times_heard("The end.") == 2).await;
+}
+
+/// The other bot's answer comes back once whoever wanted it has gone on, and the one in the call didn't ask.
+#[tokio::test]
+async fn an_answer_for_someone_who_moved_on_is_only_shown() {
+    let script = |waffle: fn() -> Reply| {
+        move |thread: &str, message: &str| match message {
+            _ if thread != "main" => waffle(),
+            _ if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's for dinner?"),
+            _ => done("It's pizza."),
+        }
+    };
+    let (world, phone) = with_phone("first", script(|| running(""))).await;
+    phone.call().await;
+    world.say("Ask Waffle what's for dinner").await;
+    world.until("Waffle's turn", || !world.sent_to("new-1").is_empty()).await;
+    world.act(switch("z"));
+    world.wait("Zebra", |view| is_called(view, "Zebra")).await;
+    world.answer(script(|| done("Pizza.")));
+    phone.see("the answer", |view| last(view) == "It's pizza." && view.phase == Phase::Listening).await;
+    assert_eq!((phone.times_heard("It's pizza."), world.pretend.heard().len()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_rule_from_someone_who_moved_on_is_asked_about_in_the_chat() {
+    let (world, phone) = with_phone("first", at_work).await;
+    phone.call().await;
+    phone.tell("Tell me a story.").await;
+    world.see("the bot at work", |view| last(view) == BUSY.trim()).await;
+    world.submit("From now on, be brief");
+    world.see("the wait", |view| view.draft.queued.len() == 1).await;
+    world.act(switch("w"));
+    world.wait("Waffle", |view| is_called(view, "Waffle")).await;
+    world.answer(|_, message| done(if message.starts_with("From") { "(rule add Be brief)" } else { "One moment.\nThe end." }));
+    phone.see("the card", |view| view.proposed.is_some() && view.phase == Phase::Listening).await;
+    assert!(!phone.pretend.heard().iter().any(|words| words.contains("Be brief")), "{:?}", phone.pretend.heard());
+    phone.answer_proposal(true);
+    phone.see("the rule", |view| view.roster.current().rules.len() == 1).await;
+}
+
 #[tokio::test]
 async fn news_is_told_once_and_said_only_where_they_talk_with_its_bot() {
     let (world, phone) = with_phone("first", voice::with_news).await;

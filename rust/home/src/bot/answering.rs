@@ -309,34 +309,41 @@ impl Here {
         self.speak_up_when_quiet();
     }
 
-    fn send_next(&self) {
-        let bot = self.current();
-        let next = {
+    /// The device whose message this bot takes next, if it can take one.
+    fn next_sender(&self, bot: &str) -> Option<Here> {
+        let state = self.now();
+        let chat = state.chats.get(bot)?;
+        // The bot hears the answer to its question first.
+        let can_go_on = !chat.queue.is_paused && chat.brain.is_some() && !state.is_asking(bot);
+        let next = chat.queue.waiting.first().filter(|_| can_go_on)?;
+        Some(Here { seat: next.seat.clone(), ..self.clone() })
+    }
+
+    /// Has the bot reply to the first message in line, which came from this device.
+    fn send_next(&self, bot: &str) {
+        let message = {
             let state = &mut *self.change();
-            let Some(chat) = state.chats.get(&bot) else { return };
-            let Some(next) = chat.queue.waiting.first() else { return };
-            // What waited from before the question would count as the answer.
-            if chat.queue.is_paused || chat.brain.is_none() || state.is_asking(&bot) {
-                return;
-            }
-            // The device it's from gets the answer, unless its user went on to another bot.
-            let from = Here { seat: next.seat.clone(), ..self.clone() };
-            let here = if from.own().current == bot { from } else { self.clone() };
+            let Some(next) = state.chats.get(bot).and_then(|chat| chat.queue.waiting.first()) else { return };
             let Queued { text, images, contact, .. } = &next.message;
             let message = if next.is_spoken {
-                Ok(Message::spoken(text.clone(), None))
+                Ok(Message { contact: contact.clone(), ..Message::spoken(text.clone(), None) })
             } else {
-                here.typed(state, &bot, text, images, contact)
+                self.typed(state, bot, text, images, contact)
             };
             if message.is_ok() {
-                let queue = &mut state.chat(&bot).queue;
+                let queue = &mut state.chat(bot).queue;
                 queue.pending = Some(queue.waiting.remove(0)).filter(|it| !it.is_spoken);
             }
-            message.map_err(|error| here.problem(error.to_string())).map(|message| (here, message))
+            message
         };
-        match next {
-            Ok((here, message)) => here.reply(message),
-            Err(()) => self.pause_queue(&bot),
+        match message {
+            Ok(message) if self.is_at(bot) => self.reply(message),
+            // They went on to another bot, so the reply is only shown.
+            Ok(message) => self.think_about(bot, None, message),
+            Err(error) => {
+                self.problem(error.to_string());
+                self.pause_queue(bot);
+            }
         }
     }
 
@@ -344,6 +351,7 @@ impl Here {
     fn wait_in_line(&self, bot: &str, message: Message) {
         let is_spoken = message.is_spoken();
         let Message { text, pictures: images, contact, drafted_for, .. } = message;
+        let contact = if is_spoken { self.own().contact.clone() } else { contact };
         let message = Queued { id: uuid::Uuid::new_v4().to_string(), text, images, contact };
         self.change().chat(bot).queue.waiting.push(Waiting { message, seat: self.seat.clone(), is_spoken });
         if !is_spoken && let Some(draft) = self.change_own().draft_of(&drafted_for) {
@@ -352,6 +360,7 @@ impl Here {
         self.settle();
     }
 
+    /// The user said or sent this to the bot they talk to.
     pub(super) fn reply(&self, mut message: Message) {
         if message.is_spoken() {
             message.text = self.tag(&message.text);
@@ -396,12 +405,19 @@ impl Here {
         if self.is_for_another(&bot) {
             return self.wait_in_line(&bot, message);
         }
-        self.works(&bot, Work::Thinking);
         self.change_own().problem = None;
-        self.change().chat(&bot).asked_by = Some(self.seat.clone());
         if message.is_spoken() {
             self.tell(Change::Heard);
         }
+        self.think_about(&bot, opened, message);
+    }
+
+    /// Has the bot reply to this. It's said on this device while its user talks with the bot, and shown wherever the chat is
+    /// open. `opened` is the brain of the bot when its chat has just been opened for this.
+    fn think_about(&self, bot: &str, opened: Option<Result<Brain>>, mut message: Message) {
+        self.works(bot, Work::Thinking);
+        self.asks(bot);
+        let bot = bot.to_string();
         self.start_turn(&bot.clone(), async move |this| {
             let result = this.converse(&bot, opened, &mut message).await;
             #[cfg(feature = "direct")]
@@ -418,7 +434,7 @@ impl Here {
                 }
                 this.problem_at(&bot, error.to_string());
             } else {
-                this.finish_talking().await;
+                this.hear_out(&bot).await;
                 if matches!(result, Ok(Some(Ending::Finished))) && this.rotate(&bot) {
                     return Ok(());
                 }
@@ -438,7 +454,6 @@ impl Here {
         Ok(())
     }
 
-    /// `opened` is the brain of the bot when its chat has just been opened for this.
     async fn converse(&self, bot: &str, opened: Option<Result<Brain>>, message: &mut Message) -> Result<Option<Ending>> {
         if let Some(brain) = opened {
             self.recall(bot, &brain?).await;
@@ -473,11 +488,12 @@ impl Here {
                 let said = state.add_line(bot, Kind::User, &message.text, vec![]);
                 state.chat(bot).spoken = Some(said);
                 // After a long break they've likely forgotten whom they were talking to.
-                if self.has_passed(own.last_passed_on, 15 * 60) {
+                if own.current == bot && self.has_passed(own.last_passed_on, 15 * 60) {
                     own.contact = None;
                 }
             }
-            let contact = if message.is_spoken() { own.contact.clone() } else { message.contact.clone() };
+            let is_live = message.is_spoken() && own.current == bot;
+            let contact = if is_live { own.contact.clone() } else { message.contact.clone() };
             if contact.is_none() && (message.is_spoken() || speaker.id != message.drafted_for) {
                 message.skill = self.chat_skill(state, bot, &message.text)?;
             }
@@ -595,7 +611,7 @@ impl Here {
         if outcome.orders.iter().any(|order| matches!(order, Order::Notion(_))) {
             #[cfg(feature = "direct")]
             self.change().chat(bot).notion_request.take();
-            if self.own().current != speaker.id {
+            if !self.is_open(&speaker.id) {
                 return Ok(None);
             }
             if !local {
@@ -648,7 +664,9 @@ impl Here {
                 unasked();
             }
         };
-        self.start_reply();
+        if self.is_at(speaker) {
+            self.start_reply();
+        }
         let show = async {
             let mut answer = None;
             let mut announced = false;
@@ -979,29 +997,35 @@ impl Here {
                 state.news_for(bot).is_some(),
             )
         };
-        let (here, start): (Here, fn(&Here)) = if can_retry {
+        let (here, start): (Here, fn(&Here, &str)) = if can_retry {
             (self.asker(bot), Here::retry)
         } else if has_answer {
             (self.asker(bot), Here::pass_on_answer)
         } else if has_news {
             (self.listener(bot), Here::announce)
         } else {
-            if !self.mention_news() {
-                self.send_next();
+            if !self.mention_news()
+                && let Some(here) = self.next_sender(bot)
+            {
+                here.send_next(bot);
             }
             return;
         };
         // They may be talking on the device that hears it. That one goes on by itself once they're done.
         if here.is(&self.seat) || here.is_quiet() {
-            start(&here);
+            start(&here, bot);
         }
     }
 
-    /// The device that hears more about what it asked for, while it's still in that chat.
+    /// More of what comes in this chat is for this device.
+    pub(super) fn asks(&self, bot: &str) {
+        self.change().chat(bot).asked_by = Some(self.seat.clone());
+    }
+
+    /// The device that hears more about what it asked for. Once its user went on to another bot, that's only shown.
     fn asker(&self, bot: &str) -> Here {
         let asked_by = self.now().chats.get(bot).and_then(|chat| chat.asked_by.clone());
-        let asker = asked_by.filter(|seat| seat.own().current == bot).map(|seat| Here { seat, ..self.clone() });
-        asker.unwrap_or_else(|| self.listener(bot))
+        asked_by.map_or_else(|| self.listener(bot), |seat| Here { seat, ..self.clone() })
     }
 
     /// The one that hears what nobody asked for: one in a call with the bot, or else this one.
@@ -1256,7 +1280,7 @@ impl Here {
             let is_yes = answer == deletion::Answer::Yes;
             this.say_about(Some(id), &bot, &[asked.reply(is_yes)], true);
             // They can still stop it while the bot says so.
-            this.finish_talking().await;
+            this.hear_out(&bot).await;
             // Another device may have answered on the card meanwhile, and the bot asked for something else.
             let is_open = this.now().asked_of(&bot).is_some_and(|ask| ask.id == id);
             if is_yes && is_open {
@@ -1285,6 +1309,7 @@ impl Here {
                 self.change_own().draft.clear();
             }
         }
+        self.asks(&bot);
         self.close_question(&asking, Some(&asking.question.understand(&message.text)));
         // They're done talking. Typed words may come while the bot still talks.
         if message.is_spoken() {
@@ -1301,6 +1326,7 @@ impl Here {
         let ask = self.now().chats.values().filter_map(|chat| chat.asked.as_ref()).find(|ask| ask.id == id).cloned();
         let Some(Ask { what: asked @ (Asked::Rules(_) | Asked::Skill(_)), .. }) = ask else { return };
         self.set_asked(asked.speaker(), None);
+        self.asks(asked.speaker());
         if is_yes {
             self.change().add_line(asked.speaker(), Kind::Reply, &asked.reply(true), vec![]);
             if let Some((id, _)) = self.grant(&asked) {
@@ -1316,10 +1342,10 @@ impl Here {
         self.speak_up_when_quiet();
     }
 
-    fn announce(&self) {
-        let bot = self.current();
-        let item = self.now().news_for(&bot).cloned();
-        let Some((brain, item)) = self.now().brain(&bot).cloned().zip(item) else { return };
+    fn announce(&self, bot: &str) {
+        let item = self.now().news_for(bot).cloned();
+        let Some((brain, item)) = self.now().brain(bot).cloned().zip(item) else { return };
+        let bot = bot.to_string();
         self.works(&bot, Work::Thinking);
         self.notice(&bot, if item.needs_answer { Attention::Question } else { Attention::Finished });
         self.start_turn(&bot.clone(), async move |this| {
@@ -1334,15 +1360,15 @@ impl Here {
             let (outcome, _) = said?;
             this.save();
             this.see_through(this.carry_out(outcome.orders, outcome.began, &bot, &brain, Input::Spoken, aloud)).await;
-            this.finish_talking().await;
+            this.hear_out(&bot).await;
             this.told(&bot, true);
             this.finish(&bot);
             Ok(())
         });
     }
 
-    fn pass_on_answer(&self) {
-        let bot = self.current();
+    fn pass_on_answer(&self, bot: &str) {
+        let bot = bot.to_string();
         let (brain, answer) = {
             let state = self.now();
             let answer = state.answers.waiting().iter().find(|answer| answer.to == bot);
@@ -1358,7 +1384,7 @@ impl Here {
             match this.say(&bot, aloud, None, || (), ask).await {
                 Ok((outcome, _)) => {
                     this.see_through(this.carry_out(outcome.orders, outcome.began, &bot, &brain, Input::Spoken, aloud)).await;
-                    this.finish_talking().await;
+                    this.hear_out(&bot).await;
                     this.told(&bot, true);
                     this.finish(&bot);
                     Ok(())
@@ -1373,8 +1399,8 @@ impl Here {
     }
 
     /// Tells the bot which of its orders didn't work, and carries out what it does instead.
-    fn retry(&self) {
-        let bot = self.current();
+    fn retry(&self, bot: &str) {
+        let bot = bot.to_string();
         let (brain, failed) = {
             let state = &mut *self.change();
             let Some(brain) = state.brain(&bot).cloned() else { return };
@@ -1394,7 +1420,7 @@ impl Here {
             // It's still the same request, so images go with whatever it sends now.
             let input = failed.into_iter().next().map(|order| order.input).unwrap_or_default();
             this.see_through(this.carry_out(outcome.orders, outcome.began, &bot, &brain, input, aloud)).await;
-            this.finish_talking().await;
+            this.hear_out(&bot).await;
             this.finish(&bot);
             Ok(())
         });

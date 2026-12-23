@@ -104,9 +104,9 @@ impl Bots {
 }
 
 impl Here {
-    /// What this bot thinks with, while its chat is open here.
+    /// What this bot thinks with, while its chat is open on any device.
     fn notion_model(&self, bot: &str) -> Option<BrainModel> {
-        let is_open = self.current() == bot && self.phase().is_open();
+        let is_open = self.seats_at(bot).iter().any(|here| here.phase().is_open());
         self.now().notion_model(bot).cloned().filter(|_| is_open)
     }
 

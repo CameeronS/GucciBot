@@ -297,6 +297,11 @@ impl Here {
         Rc::ptr_eq(&self.seat, other)
     }
 
+    /// Whether its user talks to this bot now. They may have gone on to another one since they asked for something.
+    pub fn is_at(&self, bot: &str) -> bool {
+        self.own().current == bot
+    }
+
     pub fn phase(&self) -> Phase {
         let (state, own) = (self.now(), self.own());
         seen(&state.start, state.work_of(&own.current), own.doing.as_ref(), own.is_on_the_line)
@@ -323,7 +328,9 @@ impl Here {
 
     /// The bot does this in its chat, for this device. Another one there sees it too.
     pub fn works(&self, bot: &str, work: Work) {
-        self.change_own().doing.take_if(|doing| matches!(doing, Doing::MakingOut | Doing::Speaking));
+        if self.is_at(bot) {
+            self.change_own().doing.take_if(|doing| matches!(doing, Doing::MakingOut | Doing::Speaking));
+        }
         self.change().chat(bot).work = Some(work);
     }
 

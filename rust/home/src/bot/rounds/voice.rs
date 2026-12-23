@@ -239,7 +239,7 @@ impl Here {
                     this.say_aloud(&text);
                 }
             }
-            this.finish_talking().await;
+            this.hear_out(&bot).await;
             this.finish(&bot);
             Ok(())
         });

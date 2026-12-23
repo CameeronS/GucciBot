@@ -400,7 +400,14 @@ impl Here {
         self.order(Order::StopTalking);
     }
 
-    /// Waits until the bot is done talking.
+    /// Waits until this bot has said it all here. Whoever went on to another one doesn't listen to it any more.
+    pub(super) async fn hear_out(&self, bot: &str) {
+        if self.is_at(bot) {
+            self.finish_talking().await;
+        }
+    }
+
+    /// Waits until nothing is being said here.
     pub(super) async fn finish_talking(&self) {
         let done = self.seat.speech().finish();
         done.await;

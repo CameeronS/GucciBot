@@ -51,6 +51,7 @@ impl Here {
         let asking = self.now().view.question.clone().filter(|asking| asking.id == id);
         let asking = asking.ok_or("This question is no longer open.")?;
         let picked = picked.map(|picked| asking.question.check(picked)).transpose()?;
+        self.asks(&asking.bot);
         self.close_question(&asking, picked.as_ref());
         self.speak_up_when_quiet();
         Ok(())

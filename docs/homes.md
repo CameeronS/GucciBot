@@ -39,7 +39,9 @@ This page is what the parts agree on. Change it in the same pull request as the 
   next. Typed words can answer what the bot asked when they were sent (`asked` in the view, in `submit` and in `steer`).
   Spoken words can answer what was last asked aloud on that device, or what it showed when the user began to talk.
 - A bot's news is seen once any device shows its chat while the user looks at it.
-- A reply is only spoken on the device it was asked from. News is spoken in the calls with its bot.
+- A reply is only spoken on the device it was asked from. Once its user went on to another bot, it's only shown, also when
+  someone else is in a call with the bot that replies. Whoever answers a bot's card has asked for what comes of it. News is
+  spoken in the calls with its bot.
 - What a bot has yet to hear, such as the user's answer on a card, reaches it once, however many devices have its chat
   open and also once none has. If the user talks over the reply before it makes a sound, it comes up again on that
   device, but never while they still talk there.

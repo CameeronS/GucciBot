@@ -476,9 +476,12 @@ impl Bots {
                 }
                 Asked::Deletion(Deletion { speaker: speaker.clone(), bots })
             };
-            if let Some(here) = still_here().filter(|here| !is_user_talking(here)) {
+            // Once the asker went on to another bot, whoever is in the chat sees the question and nobody hears it.
+            let has_moved_on = asker.as_ref().is_some_and(|here| !here.is_at(&speaker));
+            let here = if has_moved_on { this.seats_at(&speaker).into_iter().find(is_there) } else { still_here() };
+            if let Some(here) = here.filter(|here| !is_user_talking(here)) {
                 let question = this.question(&asked);
-                here.ask_about(asked, &question, aloud);
+                here.ask_about(asked, &question, aloud && !has_moved_on);
             } else if this.restarts_of(&speaker) == before {
                 this.report(&asked, "The user was busy, so they haven't been asked.");
             }

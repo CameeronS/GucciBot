@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 
 #[cfg(feature = "direct")]
 use super::permissions::Policy;
-use super::{Answer, Bots, State};
+use super::{Answer, Bots, State, seats::Here};
 #[cfg(feature = "direct")]
 use crate::vault::BotVault;
 use crate::view::{AskId, SecretAsked};
@@ -101,7 +101,7 @@ impl Bots {
 
     /// Save securely, with the value, or Cancel on the card. The value goes straight to the system's store, and the
     /// bot only hears whether it's there.
-    pub(super) fn answer_secret(self: &Rc<Self>, id: AskId, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>) {
+    fn answer_secret(self: &Rc<Self>, id: AskId, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>) {
         // Another device may have answered just now.
         let Some(SecretAsked { bot, name, .. }) = self.take_up_secret(id, value.is_some()) else {
             _ = done.send(Err("This request is no longer open.".into()));
@@ -161,6 +161,16 @@ impl Bots {
         if tells_bot {
             self.speak_up_when_quiet();
         }
+    }
+}
+
+impl Here {
+    pub(super) fn answer_secret(&self, id: AskId, value: Option<Secret>, done: oneshot::Sender<Result<(), String>>) {
+        let bot = self.change().secret_request(id).map(|request| request.card.bot.clone());
+        if let Some(bot) = bot {
+            self.asks(&bot);
+        }
+        self.bots.answer_secret(id, value, done);
     }
 }
 
