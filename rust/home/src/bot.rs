@@ -1679,8 +1679,8 @@ impl Here {
             }
             Act::KeepReady { on } => {
                 self.change_own().likes.keeps_ready = on;
-                self.keep_ready();
                 self.save();
+                self.keep_ready();
             }
             Act::Connect => self.connect(),
             Act::CancelConnect => self.cancel_connect(),
