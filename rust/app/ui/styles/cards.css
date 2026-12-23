@@ -82,6 +82,7 @@
 .question [type="radio"]:checked::before { scale: 1; }
 .question .choice { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .question .choice, .question .choice > span { white-space: normal; }
+.question .choice small { display: block; }
 .question .option kbd { flex: none; color: var(--quiet); }
 
 /* The user's mail. Fades at the top when there's more above, and has an edge when there's more below. */

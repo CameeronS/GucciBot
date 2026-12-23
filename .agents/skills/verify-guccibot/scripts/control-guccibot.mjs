@@ -76,6 +76,12 @@ const SCENARIOS = {
     width: 900,
     height: 700,
   },
+  "notion-pages": {
+    description: "Two Notion pages with the title the user gave. Choosing one leads to the approval card.",
+    page: "main",
+    width: 900,
+    height: 700,
+  },
   "call-bar": {
     description: "Floating hands-free call bar (bar.html, rendered in a 420x180 viewport) in active listening state.",
     page: "bar",
@@ -327,6 +333,17 @@ function applyScenario(view, scenario) {
       check_first: false,
       preview: "Append to page 'Weekly Notes':\n- Shipped verify-guccibot skill",
     };
+  } else if (scenario === "notion-pages") {
+    view.notion = {
+      id: "notion-1",
+      bot: botId,
+      check_first: false,
+      preview: "Append to a page called “Trip”\nPack boots.",
+      pages: [
+        { id: "11111111-1111-4111-8111-111111111111", link: "https://www.notion.so/11111111111141118111111111111111", place: "Home / 2025 · edited 2025-06-01" },
+        { id: "22222222-2222-4222-8222-222222222222", link: "https://www.notion.so/22222222222242228222222222222222", place: "Home / 2026 · edited 2026-03-01" },
+      ],
+    };
   } else if (scenario === "call-bar") {
     view.isHandsFree = true;
     view.phase = { is: "listening" };
@@ -505,6 +522,14 @@ function applyAct(state, act, plugins) {
             allows: { tool: "Bash", command: "git status" },
           });
         }
+      }
+      break;
+    }
+    case "chooseNotionPage": {
+      const page = v.notion?.id === act.id && v.notion.pages?.find((it) => it.id === act.page);
+      if (page) {
+        const preview = `Found “Trip” (${page.place}).\nAppend to ${page.link}\nPack boots.`;
+        v.notion = { id: `${act.id}-chosen`, bot: v.notion.bot, check_first: false, preview };
       }
       break;
     }

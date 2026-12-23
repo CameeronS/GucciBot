@@ -66,6 +66,7 @@ fn proposal(action: Value, unconfirmed: Option<&str>) -> Proposal {
         bot: "first".into(),
         preview: String::new(),
         check_first: false,
+        pages: vec![],
         provider: "codex",
         unconfirmed: unconfirmed.map(String::from),
         connection: "original".into(),

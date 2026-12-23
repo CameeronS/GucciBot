@@ -268,6 +268,9 @@ pub struct Proposal {
     pub bot: String,
     preview: String,
     pub check_first: bool,
+    /// The user has to choose one of these first. Until then `action` changes nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<api::Match>,
     #[serde(skip)]
     pub provider: &'static str,
     #[serde(skip)]
@@ -286,7 +289,9 @@ impl Proposal {
         self.action.is_write()
     }
 
-    pub async fn prepare(place: &Place, bot: &str, ask: &str, reader: &Reader) -> Result<Self, String> {
+    pub async fn prepare(
+        place: &Place, bot: &str, ask: &str, reader: &Reader, current: impl Fn() -> bool,
+    ) -> Result<Self, String> {
         let store = place.store(bot)?;
         let connection = tokio::task::spawn_blocking(move || load(&*store)).await.map_err(|_| STORE)??.ok_or(OFF)?;
         if connection.is_over() {
@@ -294,7 +299,7 @@ impl Proposal {
         }
         let whole = connection.mode() == "whole";
         let action = reader::plan(reader, ask, whole).await?;
-        Ok(Self {
+        let proposal = Self {
             id: Uuid::new_v4().to_string(),
             bot: bot.into(),
             provider: reader.provider(),
@@ -303,8 +308,58 @@ impl Proposal {
             unconfirmed: connection.unconfirmed,
             ask: ask.into(),
             preview: if action.is_write() { action.preview() } else { String::new() },
+            pages: vec![],
             action,
-        })
+        };
+        proposal.find_page(place, current).await
+    }
+
+    /// Looks up the page of an `AddByTitle`, so that the user gets to approve one exact change.
+    async fn find_page(mut self, place: &Place, current: impl Fn() -> bool) -> Result<Self, String> {
+        let api::Action::AddByTitle { title, text } = &self.action else { return Ok(self) };
+        let found = match self.ask(place, current).await? {
+            Ok(api::Answer::Gave(answer)) => api::matches(&answer, title),
+            Ok(api::Answer::Refused(_)) => return Err("Notion refused to look for that page. Nothing changed.".into()),
+            Err(trouble) => return Err(trouble.words(false).into()),
+        };
+        let mut pages = found.ok_or("I couldn't read Notion's search results, so nothing was changed.")?;
+        match pages.len() {
+            0 => {
+                let found = format!("I found no page called “{title}”.");
+                let new = api::Action::CreatePage { title: title.clone(), text: text.to_string(), under: None };
+                self.write(new, &found);
+            }
+            1 => self.add_to(pages.remove(0)),
+            _ => {
+                self.preview = self.action.preview();
+                self.pages = pages;
+            }
+        }
+        Ok(self)
+    }
+
+    /// The user chose one of `pages`, and still has to approve the change.
+    pub fn choose(&mut self, page: &str) {
+        let Ok(page) = api::Page::try_from(page.to_owned()) else { return };
+        let Some(at) = self.pages.iter().position(|it| it.page == page) else { return };
+        let page = self.pages.swap_remove(at);
+        self.id = Uuid::new_v4().to_string();
+        self.add_to(page);
+    }
+
+    fn add_to(&mut self, found: api::Match) {
+        let api::Action::AddByTitle { title, text } = &self.action else { return };
+        let place = if found.place.is_empty() { String::new() } else { format!(" ({})", found.place) };
+        let about = format!("Found “{title}”{place}.");
+        let add = api::Action::AddToPage { page: found.page, text: text.clone() };
+        self.write(add, &about);
+    }
+
+    fn write(&mut self, action: api::Action, about: &str) {
+        self.preview = format!("{about}\n{}", action.preview());
+        self.check_first = self.unconfirmed.is_some();
+        self.pages.clear();
+        self.action = action;
     }
 
     /// Has Notion do it, unless something changed since the user saw it.
