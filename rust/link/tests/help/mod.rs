@@ -63,8 +63,8 @@ pub async fn home_again(keys: Keys, record: HomeRecord, listen: Listen, relay: O
     TestHome { home: Home::start(setup).await, keys, saved }
 }
 
-pub fn phone() -> Me {
-    Me { name: "Test phone".into(), platform: Platform::Ios }
+pub fn pc() -> Me {
+    Me { name: "Test PC".into(), platform: Platform::Windows }
 }
 
 pub struct TestDevice {
@@ -82,15 +82,15 @@ pub fn device(keys: Keys, known: KnownHome) -> TestDevice {
             Ok(())
         }
     };
-    TestDevice { device: Device::start(keys.clone(), phone(), known, save), keys, saved }
+    TestDevice { device: Device::start(keys.clone(), pc(), known, save), keys, saved }
 }
 
 impl TestHome {
-    /// Joins a new device by its QR code, and keeps it running.
+    /// Joins a new device by its link, and keeps it running.
     pub async fn with_device(&self) -> TestDevice {
         let keys = Keys::new();
         let ticket: Ticket = self.home.invite().await.unwrap().link.parse().unwrap();
-        device(keys.clone(), soon(join(&keys, &phone(), &ticket, None)).await.unwrap())
+        device(keys.clone(), soon(join(&keys, &pc(), &ticket, None)).await.unwrap())
     }
 }
 
@@ -150,7 +150,7 @@ pub struct Wire {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
     Works,
-    /// Nothing gets through and nobody is told, like a phone that lost its signal.
+    /// Nothing gets through and nobody is told, like a laptop that lost its Wi-Fi.
     Silent,
     /// Every connection breaks, and no new one is taken.
     Broken,

@@ -30,14 +30,13 @@ fn with_code(link: &str, code: &str) -> Ticket {
 async fn joins_with_the_right_code_and_then_connects() {
     let home = home(on_loopback(), None).await;
     let invite = home.home.invite().await.unwrap();
-    assert!(invite.qr.starts_with("<svg") && invite.qr.ends_with("</svg>"));
     assert_eq!(home.home.here().borrow().invite.as_ref(), Some(&invite));
 
     let keys = Keys::new();
-    let known = soon(join(&keys, &phone(), &invite.link.parse().unwrap(), None)).await.unwrap();
+    let known = soon(join(&keys, &pc(), &invite.link.parse().unwrap(), None)).await.unwrap();
     assert_eq!((known.key, known.card.id, known.card.name.as_str()), (home.keys.public(), home.keys.home_id(), "Test home"));
     let saved = home.saved.lock().unwrap().devices.clone();
-    assert_eq!((saved[0].id, saved[0].name.as_str(), saved[0].platform), (keys.public(), "Test phone", Platform::Ios));
+    assert_eq!((saved[0].id, saved[0].name.as_str(), saved[0].platform), (keys.public(), "Test PC", Platform::Windows));
     assert_eq!(home.home.here().borrow().invite, None);
 
     let device = device(keys.clone(), known);
@@ -52,8 +51,8 @@ async fn joins_with_the_right_code_and_then_connects() {
 async fn a_code_works_once() {
     let home = home(on_loopback(), None).await;
     let ticket = home.home.invite().await.unwrap().link.parse().unwrap();
-    soon(join(&Keys::new(), &phone(), &ticket, None)).await.unwrap();
-    assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::CodeOver));
+    soon(join(&Keys::new(), &pc(), &ticket, None)).await.unwrap();
+    assert_eq!(soon(join(&Keys::new(), &pc(), &ticket, None)).await, Err(Error::CodeOver));
     assert_eq!(home.saved.lock().unwrap().devices.len(), 1);
 }
 
@@ -62,7 +61,7 @@ async fn only_one_of_two_gets_in_with_the_same_code() {
     let home = home(on_loopback(), None).await;
     let ticket = home.home.invite().await.unwrap().link.parse().unwrap();
     let (one, two) = (Keys::new(), Keys::new());
-    let me = phone();
+    let me = pc();
     let (one, two) = soon(async { tokio::join!(join(&one, &me, &ticket, None), join(&two, &me, &ticket, None)) }).await;
     assert_eq!([&one, &two].iter().filter(|joined| joined.is_ok()).count(), 1, "{one:?} {two:?}");
     assert_eq!(home.saved.lock().unwrap().devices.len(), 1);
@@ -74,12 +73,12 @@ async fn a_wrong_code_gets_five_tries() {
     let invite = home.home.invite().await.unwrap();
     for _ in 0..5 {
         let ticket = with_code(&invite.link, &wrong(&invite.code));
-        assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::WrongCode));
+        assert_eq!(soon(join(&Keys::new(), &pc(), &ticket, None)).await, Err(Error::WrongCode));
     }
     assert_eq!(home.home.here().borrow().invite, None);
     // Not even the right one works now.
     let right = invite.link.parse().unwrap();
-    assert_eq!(soon(join(&Keys::new(), &phone(), &right, None)).await, Err(Error::CodeOver));
+    assert_eq!(soon(join(&Keys::new(), &pc(), &right, None)).await, Err(Error::CodeOver));
     assert_eq!(home.saved.lock().unwrap().devices, []);
 }
 
@@ -88,8 +87,8 @@ async fn a_typo_doesnt_spoil_the_code() {
     let home = home(on_loopback(), None).await;
     let invite = home.home.invite().await.unwrap();
     let ticket = with_code(&invite.link, &wrong(&invite.code));
-    assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::WrongCode));
-    soon(join(&Keys::new(), &phone(), &invite.link.parse().unwrap(), None)).await.unwrap();
+    assert_eq!(soon(join(&Keys::new(), &pc(), &ticket, None)).await, Err(Error::WrongCode));
+    soon(join(&Keys::new(), &pc(), &invite.link.parse().unwrap(), None)).await.unwrap();
 }
 
 #[tokio::test]
@@ -107,7 +106,7 @@ async fn a_code_is_over_after_five_minutes() {
     tokio::time::resume();
     until(&mut home.home.here(), SOON, |here| here.invite.is_none()).await;
     let ticket = invite.link.parse().unwrap();
-    assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::CodeOver));
+    assert_eq!(soon(join(&Keys::new(), &pc(), &ticket, None)).await, Err(Error::CodeOver));
 }
 
 #[tokio::test]
@@ -115,9 +114,9 @@ async fn a_new_code_and_cancelling_end_the_one_before() {
     let home = home(on_loopback(), None).await;
     let first = home.home.invite().await.unwrap().link.parse().unwrap();
     let second = home.home.invite().await.unwrap().link.parse().unwrap();
-    assert_eq!(soon(join(&Keys::new(), &phone(), &first, None)).await, Err(Error::WrongCode));
+    assert_eq!(soon(join(&Keys::new(), &pc(), &first, None)).await, Err(Error::WrongCode));
     home.home.cancel_invite();
-    assert_eq!(soon(join(&Keys::new(), &phone(), &second, None)).await, Err(Error::CodeOver));
+    assert_eq!(soon(join(&Keys::new(), &pc(), &second, None)).await, Err(Error::CodeOver));
 }
 
 #[tokio::test]
@@ -127,7 +126,7 @@ async fn nobody_gets_in_when_the_list_cant_be_saved() {
     let setup = HomeSetup { keys, name: "Full".into(), record, relay: None, listen: on_loopback(), save };
     let home = Home::start(setup).await;
     let ticket = home.invite().await.unwrap().link.parse().unwrap();
-    assert!(soon(join(&Keys::new(), &phone(), &ticket, None)).await.is_err());
+    assert!(soon(join(&Keys::new(), &pc(), &ticket, None)).await.is_err());
     assert_eq!(home.here().borrow().devices, []);
 }
 
@@ -135,7 +134,7 @@ async fn nobody_gets_in_when_the_list_cant_be_saved() {
 async fn a_typed_code_needs_a_relay_and_says_so() {
     let home = home(on_loopback(), None).await;
     let code = home.home.invite().await.unwrap().code;
-    assert_eq!(join(&Keys::new(), &phone(), &code.parse().unwrap(), Relay::standard().as_ref()).await, Err(Error::NoRelay));
+    assert_eq!(join(&Keys::new(), &pc(), &code.parse().unwrap(), Relay::standard().as_ref()).await, Err(Error::NoRelay));
     assert!(home.home.here().borrow().problem.as_ref().unwrap().contains("no relay"));
     // With no way in at all, there's no code to show.
     let hidden = help::home(Listen::Off, None).await;
@@ -220,7 +219,7 @@ async fn a_removed_device_is_cut_off_at_once_and_told() {
 
     // Joining again does.
     let ticket = home.home.invite().await.unwrap().link.parse().unwrap();
-    let known = soon(join(&device.keys, &phone(), &ticket, None)).await.unwrap();
+    let known = soon(join(&device.keys, &pc(), &ticket, None)).await.unwrap();
     let back = help::device(device.keys.clone(), known);
     meet(&home.home, &back.device).await;
 }
@@ -253,7 +252,7 @@ async fn a_home_that_stops_hangs_up_and_is_gone() {
     assert!(soon(home.home.next()).await.is_none());
     assert_eq!(home.home.invite().await, Err(Error::Ended));
     assert_eq!(home.home.here().borrow().invite, None);
-    assert_eq!(soon(join(&Keys::new(), &phone(), &ticket, None)).await, Err(Error::Unreachable));
+    assert_eq!(soon(join(&Keys::new(), &pc(), &ticket, None)).await, Err(Error::Unreachable));
     until(&mut device.device.standing(), SOON, |standing| matches!(standing, Standing::Offline { .. })).await;
     // It's still let in, for when the home starts again.
     assert_eq!(home.saved.lock().unwrap().devices.len(), 1);

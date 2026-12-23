@@ -27,9 +27,9 @@ export function SignIn({ account, isSaid }) {
   return html`<form class="join-home sign-in" novalidate onSubmit=${submit}>
     ${hasSent && !isSaid && html`<p role="status">${sentWords(account)}</p>`}
     ${hasSent ? html`<label class="entry" key="code">Code from the mail
-        <input ref=${field} name="mailCode" value=${text} placeholder="123456" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go" ...${about} /></label>`
+        <input ref=${field} name="mailCode" value=${text} placeholder="123456" autocomplete="one-time-code" ...${about} /></label>`
       : html`<label class="entry" key="email">Email address
-        <input ref=${field} name="email" type="email" value=${text} placeholder="you@example.com" autocomplete="email" autocapitalize="off" enterkeyhint="go" ...${about} /></label>`}
+        <input ref=${field} name="email" type="email" value=${text} placeholder="you@example.com" autocomplete="email" autocapitalize="off" ...${about} /></label>`}
     <button class="primary" disabled=${isBusy || !text.trim()}>${hasSent ? isBusy ? "Signing in…" : "Sign in" : isBusy ? "Sending…" : "Send code"}</button>
     <div id="sign-in-trouble"><${Trouble} text=${trouble} /></div>
     ${hasSent && html`<p class="sign-in-other">No mail? Look in your spam folder, or <button type="button" class="link" onClick=${() => ask(cancelSignIn())}>start again</button></p>`}
@@ -54,7 +54,7 @@ function Asked({ homes, name, onAgain }) {
 export function AccountHomes({ homes, more = () => null }) {
   const { account, list, here } = homes, { asked } = account, [trouble, ask] = useAsk();
   return html`${account.homes.map(({ id, name, kind, isOn }) => {
-      const isHere = id === here?.id, isJoined = isHere || list.some((it) => it.id === id), isAsked = asked?.home === id;
+      const isHere = id === here.id, isJoined = isHere || list.some((it) => it.id === id), isAsked = asked?.home === id;
       return html`<div class="account-home" key=${id}>
         <${Machine} name=${name} icon=${kindOf(kind)[1]} isOn=${isOn} about=${isHere ? "This computer" : isJoined ? "This device joined it" : isOn ? "On now" : "Can’t be reached now"}>
           ${!isJoined && !isAsked && html`<button class="push default" aria-label=${`Ask to join ${name}`} onClick=${() => ask(askHome(id))}>Ask to join</button>`}
@@ -69,7 +69,7 @@ export function AccountHomes({ homes, more = () => null }) {
 /** The account on the Devices page. */
 export function AccountPart({ homes }) {
   const { account, list, here } = homes, [isOpen, setOpen] = useState(false), [trouble, ask] = useAsk(), [question, setQuestion] = useState(null);
-  const known = [here?.id && { id: here.id, name: "this computer" }, ...list].filter((it) => it && !account.homes?.some(({ id }) => id === it.id));
+  const known = [{ id: here.id, name: "this computer" }, ...list].filter((it) => !account.homes?.some(({ id }) => id === it.id));
   if (account.is !== "in") return html`<${Part} icon="user" title="Account">
     ${account.is === "out" && html`<${Row} label="Find your computers by signing in" help="Optional. You can always join with a code instead.">
       ${!isOpen && html`<button class="push" onClick=${() => setOpen(true)}>Sign in</button>`}</${Row}>`}

@@ -204,8 +204,6 @@ export const inviteDevice = async (home) => {
   return ask("invite_device", home && { home });
 };
 export const cancelInvite = async (home) => ask("cancel_invite", home && { home });
-/** Reads a code with the camera. Gives its text, or nothing when the user closed it. Only where `homes.canScan`. */
-export const scanCode = async () => ask("scan_code");
 export const joinHome = async (code) => ask("join_home", { code });
 /** `this` is this computer. */
 export const switchHome = async (id) => ask("use_home", { id });
@@ -222,7 +220,7 @@ export const deleteAccount = async () => ask("delete_account");
 export const endSignIn = async (id) => ask("end_sign_in", { id });
 /** A home hears who asks only while devices can join it. */
 export const addHome = async (id) => {
-  if (id === homes.now.here?.id && !homes.now.here.isShared) await ask("share_here", { on: true });
+  if (id === homes.now.here.id && !homes.now.here.isShared) await ask("share_here", { on: true });
   return ask("add_home", { id });
 };
 export const dropHome = async (id) => ask("drop_home", { id });

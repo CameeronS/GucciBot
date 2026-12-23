@@ -100,9 +100,7 @@ pub struct Here {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Invite {
     pub code: String,
-    /// An SVG of [`link`](Self::link).
-    pub qr: String,
-    #[serde(skip)]
+    /// With the home's addresses too, so it also works without a relay.
     pub link: String,
     pub until: Timestamp,
 }
@@ -266,7 +264,7 @@ impl Home {
             // The home may have stopped meanwhile.
             state.links.as_ref().ok_or(Error::Ended)?;
             let ticket = Ticket::new(code.clone(), self.inside.relay.clone(), &state.addresses);
-            let shown = Invite { code: code.to_string(), qr: ticket.qr(), link: ticket.link(), until };
+            let shown = Invite { code: code.to_string(), link: ticket.link(), until };
             state.invite = Some(Open { code: code.clone(), shown: shown.clone(), ends, tries: 0, _stay: stay });
             Ok(shown)
         })?;
@@ -274,18 +272,18 @@ impl Home {
         Ok(invite)
     }
 
-    /// A code whose room is free. Without the relay it can still be scanned, as long as devices can reach us directly.
+    /// A code whose room is free. Without the relay its link still works, as long as devices can reach us directly.
     async fn find_room(&self) -> Result<(Code, Option<relay::Hub>)> {
-        let can_scan = !self.inside.state().addresses.is_empty();
+        let link_works = !self.inside.state().addresses.is_empty();
         let Some(relay) = &self.inside.relay else {
-            return if can_scan { Ok((Code::new(), None)) } else { Err(Error::NoRelay) };
+            return if link_works { Ok((Code::new(), None)) } else { Err(Error::NoRelay) };
         };
         for _ in 0..4 {
             let code = Code::new();
             match relay::in_room(relay, code.room()).await {
                 Ok(Some(hub)) => return Ok((code, Some(hub))),
                 Ok(None) => {}
-                Err(_) if can_scan => return Ok((code, None)),
+                Err(_) if link_works => return Ok((code, None)),
                 Err(error) => return Err(error),
             }
         }

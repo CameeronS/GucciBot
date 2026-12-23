@@ -248,13 +248,13 @@ mod tests {
         let device = |id: &str, name: &str| Device {
             id: id.into(),
             name: name.into(),
-            platform: "ios".into(),
+            platform: "windows".into(),
             is_on: false,
             last_seen: None,
         };
-        let devices = Joined(Mutex::new(vec![device("a1", "iPhone"), device("b2", "iPhone"), device("c3", "Mac mini")]));
+        let devices = Joined(Mutex::new(vec![device("a1", "Laptop"), device("b2", "Laptop"), device("c3", "Mac mini")]));
         assert_eq!(remove(&devices, "mac mini").await.unwrap().id, "c3");
-        let unclear = remove(&devices, "iPhone").await.unwrap_err();
+        let unclear = remove(&devices, "Laptop").await.unwrap_err();
         assert!(unclear.contains("a1, b2"), "{unclear}");
         assert_eq!(remove(&devices, "b2").await.unwrap().id, "b2");
         assert!(remove(&devices, "Mac mini").await.unwrap_err().contains("no device called Mac mini"));

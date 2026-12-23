@@ -25,7 +25,7 @@ async fn behind_a_wire() -> (TestHost, Wire, Listen) {
 #[tokio::test]
 async fn joins_and_sees_the_bots() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::start("Test phone");
+    let device = TestHomes::start("Test PC");
     let nothing =
         json!({"current": null, "list": [], "here": null, "joining": null, "offered": null, "account": null, "asks": []});
     assert_eq!(device.state(), nothing);
@@ -41,7 +41,7 @@ async fn joins_and_sees_the_bots() {
     assert_eq!(home["name"], "Mac mini");
     assert_eq!(home["kind"], json!(Platform::here()));
     assert_eq!(home["standing"], json!({"is": "connected", "route": "local"}));
-    assert_eq!(home["devices"][0]["name"], "Test phone");
+    assert_eq!(home["devices"][0]["name"], "Test PC");
     assert_eq!(device.done("view", json!({})).await, json!({"bots": ["max", "ada"]}));
 
     // The view is told before the page hears that it's connected.
@@ -56,12 +56,13 @@ async fn joins_and_sees_the_bots() {
 
 #[tokio::test]
 async fn a_wrong_code_says_why_each_time() {
-    let device = TestHomes::start("Test phone");
+    let device = TestHomes::start("Test PC");
     for code in ["nonsense", "nonsense", "7KQ4-M2XP"] {
         device.done("join_home", json!({"code": code})).await;
         let why = device.until(|homes| homes["joining"]["is"] == "failed").await["joining"]["why"].clone();
         let why = why.as_str().unwrap();
         assert!(why.ends_with('.') && !why.to_lowercase().contains("relay"), "{why}");
+        assert_eq!(why.contains("copy the link there and paste it here"), code != "nonsense", "{why}");
     }
     let told = device.told.lock().unwrap().clone();
     let tries = told.iter().filter_map(|told| if let Told::Homes(homes) = told { homes["joining"]["is"].as_str() } else { None });
@@ -71,7 +72,7 @@ async fn a_wrong_code_says_why_each_time() {
 #[tokio::test]
 async fn a_link_from_outside_only_fills_the_field() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::start("Test phone");
+    let device = TestHomes::start("Test PC");
     let link = host.link().await;
     assert!(!device.homes.offer("https://example.com"));
     assert!(!device.homes.offer("7KQ4-M2XP"));
@@ -127,7 +128,7 @@ async fn goes_between_this_computer_and_another_home() {
 #[tokio::test]
 async fn a_device_comes_back_after_a_restart() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await.restart();
+    let device = TestHomes::joined("Test PC", &host).await.restart();
     assert_eq!(device.standing()["is"], "connecting");
     device.until_connected().await;
     assert!(device.homes.view().is_some());
@@ -137,7 +138,7 @@ async fn a_device_comes_back_after_a_restart() {
 async fn sharing_ends_and_begins_again() {
     let own = TestHost::start(on_loopback(), None).await;
     let app = TestHomes::with("", Some(own.host.clone()), None, HomesFile::default(), HomesSecrets::default());
-    let device = TestHomes::joined("Test phone", &own).await;
+    let device = TestHomes::joined("Test PC", &own).await;
     app.done("share_here", json!({"on": false})).await;
     assert_eq!(app.state()["here"]["isShared"], false);
     assert_eq!(app.state()["here"]["devices"][0]["isOn"], false);
@@ -148,7 +149,8 @@ async fn sharing_ends_and_begins_again() {
     app.done("invite_device", json!({})).await;
     let invite = app.state()["here"]["invite"].clone();
     assert_eq!(invite["code"].as_str().unwrap().len(), 9);
-    assert!(invite["qr"].as_str().unwrap().contains("<svg"));
+    let link = invite["link"].as_str().unwrap();
+    assert!(link.starts_with("guccibot://join/") && link.contains("at=127.0.0.1"), "{link}");
     app.done("cancel_invite", json!({})).await;
     app.until(|homes| homes["here"]["invite"].is_null()).await;
 }
@@ -158,15 +160,15 @@ async fn sharing_ends_and_begins_again() {
 #[tokio::test]
 async fn two_devices_have_views_of_their_own() {
     let host = TestHost::start(on_loopback(), None).await;
-    let (phone, laptop) = tokio::join!(TestHomes::joined("Test phone", &host), async {
+    let (pc, laptop) = tokio::join!(TestHomes::joined("Test PC", &host), async {
         // One code at a time.
         sleep(Duration::from_secs(1)).await;
         TestHomes::joined("Laptop", &host).await
     });
-    phone.act(json!({"do": "type", "text": "from the phone"})).await.unwrap();
+    pc.act(json!({"do": "type", "text": "from the pc"})).await.unwrap();
     laptop.act(json!({"do": "type", "text": "from the laptop"})).await.unwrap();
-    phone.act(json!({"do": "submit", "text": "for all"})).await.unwrap();
-    for (device, draft) in [(&phone, "from the phone"), (&laptop, "from the laptop")] {
+    pc.act(json!({"do": "submit", "text": "for all"})).await.unwrap();
+    for (device, draft) in [(&pc, "from the pc"), (&laptop, "from the laptop")] {
         let view = device.until_view(|view| view["said"] == "for all" && view["draft"] == draft).await;
         assert_eq!(*view, json!({"bots": ["max", "ada"], "said": "for all", "draft": draft}));
     }
@@ -175,7 +177,7 @@ async fn two_devices_have_views_of_their_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fast_changes_give_exactly_the_same_views() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let began = Instant::now();
     let bots = host.bots.clone();
     let mut lines: Vec<Value> = (0..200).map(|id| json!({"id": id, "text": "Hello", "images": []})).collect();
@@ -212,7 +214,7 @@ async fn a_slow_device_gets_the_newest_view_and_not_all_of_them() {
     let address = free_address().await;
     let slow = slow_wire(address, 1_000_000).await;
     let host = TestHost::start(Listen::At { address, told: vec![slow] }, None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let before = host.bots.views().len();
     let page = |n: u32| json!(format!("{n} ").repeat(300_000 / (n.to_string().len() + 1)));
     let mut n = 0;
@@ -264,7 +266,7 @@ async fn slow_wire(target: std::net::SocketAddr, speed: usize) -> std::net::Sock
 #[tokio::test]
 async fn tells_what_happens_at_the_seat() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let page = "https://example.com/".to_string();
     for bad in ["file:///etc/passwd", "javascript:alert(1)"] {
         host.bots.tell(&Change::Open(bad.into()));
@@ -282,7 +284,7 @@ async fn tells_what_happens_at_the_seat() {
 #[tokio::test]
 async fn acts_and_asks_have_an_answer() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let acts: Vec<_> = (0..200).map(|n| device.act(json!({"do": "type", "text": n}))).collect();
     // They're sent in the order in which they were given.
     futures_util::future::join_all(acts).await.into_iter().for_each(|done| assert_eq!(done, Ok(Value::Null)));
@@ -303,7 +305,7 @@ async fn acts_and_asks_have_an_answer() {
 #[tokio::test]
 async fn pictures_go_both_ways_and_are_kept_while_they_show() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let big: Vec<u8> = (0..10_000_000_u32).map(|n| (n % 251) as u8).collect();
     let file = File::new("/Users/ada/Desktop/cat.png", big.clone());
     let answer = within(SOON * 3, device.homes.give("paste_image", json!({"to": "max"}), file)).await;
@@ -344,7 +346,7 @@ async fn pictures_go_both_ways_and_are_kept_while_they_show() {
 #[tokio::test]
 async fn a_lost_connection_does_nothing_twice() {
     let (host, wire, _) = behind_a_wire().await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let change = device.homes.command("save_secret", json!({"name": "key"}));
     let read = device.homes.command("usage", json!({}));
     host.bots.until_done("usage", 1).await;
@@ -376,7 +378,7 @@ async fn a_lost_connection_does_nothing_twice() {
 #[tokio::test]
 async fn an_act_waits_only_so_long() {
     let (host, wire, _) = behind_a_wire().await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     wire.turn(Mood::Broken);
     device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
     let began = Instant::now();
@@ -393,7 +395,7 @@ async fn an_act_waits_only_so_long() {
 #[tokio::test]
 async fn the_home_starts_anew_in_the_middle_of_an_ask() {
     let (host, _wire, listen) = behind_a_wire().await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let change = device.homes.command("save_secret", json!({}));
     let read = device.homes.command("usage", json!({}));
     host.bots.until_done("usage", 1).await;
@@ -416,7 +418,7 @@ async fn the_home_starts_anew_in_the_middle_of_an_ask() {
 #[tokio::test]
 async fn a_removed_device_hears_it_and_joins_again() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     let id = host.host.here().borrow().devices[0].id.clone();
     let waits = device.homes.command("save_secret", json!({}));
     host.bots.until_done("save_secret", 1).await;
@@ -435,27 +437,29 @@ async fn a_removed_device_hears_it_and_joins_again() {
 #[tokio::test]
 async fn a_device_invites_and_removes_others() {
     let host = TestHost::start(on_loopback(), None).await;
-    let phone = TestHomes::joined("Test phone", &host).await;
-    phone.done("invite_device", json!({})).await;
-    let invite = phone.until(|homes| !homes["list"][0]["invite"].is_null()).await["list"][0]["invite"].clone();
+    let pc = TestHomes::joined("Test PC", &host).await;
+    pc.done("invite_device", json!({})).await;
+    let invite = pc.until(|homes| !homes["list"][0]["invite"].is_null()).await["list"][0]["invite"].clone();
     let shown = host.host.here().borrow().invite.clone().unwrap();
-    assert_eq!(invite["code"], shown.code);
-    phone.done("cancel_invite", json!({"home": host.id()})).await;
-    phone.until(|homes| homes["list"][0]["invite"].is_null()).await;
+    assert_eq!((&invite["code"], &invite["link"]), (&json!(shown.code), &json!(shown.link)));
+    let debugged = format!("{shown:?}");
+    assert!(!debugged.contains(&shown.code) && !debugged.contains("guccibot:"), "{debugged}");
+    pc.done("cancel_invite", json!({"home": host.id()})).await;
+    pc.until(|homes| homes["list"][0]["invite"].is_null()).await;
 
     let other = TestHomes::joined("Laptop", &host).await;
-    let homes = phone.until(|homes| homes["list"][0]["devices"].as_array().is_some_and(|all| all.len() == 2)).await;
+    let homes = pc.until(|homes| homes["list"][0]["devices"].as_array().is_some_and(|all| all.len() == 2)).await;
     let devices = homes["list"][0]["devices"].as_array().unwrap();
     let laptop = devices.iter().find(|device| device["name"] == "Laptop").unwrap();
-    phone.done("remove_device", json!({"id": laptop["id"]})).await;
+    pc.done("remove_device", json!({"id": laptop["id"]})).await;
     other.until_standing("refused").await;
-    assert_eq!(phone.command("turn_down", json!({"id": "nobody"})).await, Err("It doesn’t ask to join any more.".into()));
+    assert_eq!(pc.command("turn_down", json!({"id": "nobody"})).await, Err("It doesn’t ask to join any more.".into()));
 }
 
 #[tokio::test]
 async fn dropping_them_ends_everything() {
     let host = TestHost::start(on_loopback(), None).await;
-    let device = TestHomes::joined("Test phone", &host).await;
+    let device = TestHomes::joined("Test PC", &host).await;
     drop(device);
     let mut here = host.host.here();
     within(SOON, here.wait_for(|here| !here.devices[0].is_on)).await.unwrap();

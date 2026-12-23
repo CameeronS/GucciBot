@@ -1,21 +1,17 @@
 // Homes and devices: where the bots live, and what may look at them. See docs/homes.md.
 import { html, useEffect, useLayoutEffect, useRef, useState } from "./preact.js";
-import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, scanCode, shareHere, switchHome, useHomes } from "./app.js";
+import { cancelInvite, checkUpdate, forgetHome, inviteDevice, joinHome, otherHome, removeDevice, renameHere, shareHere, switchHome } from "./app.js";
 import { AccountPart, Asks } from "./account.js";
 import { Icon } from "./icons.js";
 import { Field, Row, Shown, Switch, Turning } from "./parts.js";
 import { Confirm, CopyButton, Part, Trouble } from "./plugin-parts.js";
 
-const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"], ios: ["iPhone or iPad", "smartphone"], android: ["Android", "smartphone"] };
+const kinds = { mac: ["Mac", "laptop"], windows: ["Windows PC", "monitor"], linux: ["Linux computer", "environments"] };
 export const kindOf = (kind) => kinds[kind] ?? ["Device", "monitor"];
 
-/** The view on a phone, or on a computer that uses another home and has no microphone. Neither can talk to the bots, so
- * there's nothing to set about the hotkey or the microphone. A phone has no tray, start at login or updates of its own either. */
-export const forDevice = (view, homes) => {
-  if (!homes || homes.here && !(otherHome(homes) && !view.hasMicrophone)) return view;
-  const isPhone = !homes.here;
-  return { ...view, onlyShows: true, isPhone, hasMicrophone: false, hasHotkey: false, canDictate: false, canLaunchAtLogin: !isPhone && view.canLaunchAtLogin };
-};
+/** The view on a computer that uses another home and has no microphone. It can't talk to the bots, so there's nothing to set
+ * about the hotkey or the microphone. */
+export const forDevice = (view, homes) => otherHome(homes) && !view.hasMicrophone ? { ...view, onlyShows: true, hasHotkey: false, canDictate: false } : view;
 
 const time = (at) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** Such as "since 14:02", or "on 22 Dec" for another day. */
@@ -83,10 +79,8 @@ export function awayWords({ name, standing: { is, since, why, fix } }) {
 
 /** The way on, where it isn't just waiting. */
 export function AwayFix({ away, onDevices, kind = "" }) {
-  // A phone gets its updates elsewhere.
-  const isPhone = !useHomes()?.here;
   return away.standing.fix === "join" ? html`<button class=${`push ${kind}`} onClick=${onDevices}>Join again…</button>`
-    : away.standing.fix === "updateHere" && !isPhone && html`<button class=${`push ${kind}`} onClick=${checkUpdate}>Check for updates</button>`;
+    : away.standing.fix === "updateHere" && html`<button class=${`push ${kind}`} onClick=${checkUpdate}>Check for updates</button>`;
 }
 
 /** The line at the top of the chat. It's always there for screen readers, which only say what changes. */
@@ -134,30 +128,20 @@ export function JoinHome({ homes, label = "Join", autofocus, offered = homes.off
     setWrong(false);
     setText(!code || code.includes(":") ? value : code);
   };
-  const joinWith = (text) => {
+  const join = (event) => {
+    event.preventDefault();
+    if (isBusy || !isReady) return;
     const code = codeOf(text);
     if (!code) return setWrong(true);
     setAsked(true);
-    return joinHome(code);
+    ask(joinHome(code));
   };
-  const join = (event) => {
-    event.preventDefault();
-    if (!isBusy && isReady) ask(joinWith(text));
-  };
-  // They pointed the camera at it themselves, so there's nothing left to ask.
-  const scan = () => ask(scanCode().then((found) => {
-    if (!found) return;
-    setText(codeOf(found) ?? found);
-    setWrong(false);
-    return joinWith(found);
-  }));
   return html`<form class="join-home" autocomplete="off" onSubmit=${join}>
     ${came && text === came && html`<p class="join-from" role="status"><${Icon} name="info" size=${13} /><span>Something outside GucciBot, such as a website or a message, filled this in. Only join if it’s the code of your own computer.</span></p>`}
-    <label class="entry">Code
-      <input ref=${field} name="joinCode" value=${text} placeholder="7KQ4-M2XP" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"
+    <label class="entry">Code or link
+      <input ref=${field} name="joinCode" value=${text} placeholder="7KQ4-M2XP" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"
         readonly=${isBusy} aria-invalid=${trouble ? "true" : null} aria-describedby="join-trouble" onInput=${type} />
     </label>
-    ${homes.canScan && html`<button type="button" class="push scan-code" disabled=${isBusy} onClick=${scan}><${Icon} name="scan" size=${15} />Scan code</button>`}
     <button class="primary" disabled=${isBusy || !isReady || !text.trim()}>${isBusy ? "Joining…" : label}</button>
     <div id="join-trouble"><${Trouble} text=${trouble} /></div>
   </form>`;
@@ -165,9 +149,9 @@ export function JoinHome({ homes, label = "Join", autofocus, offered = homes.off
 
 /** The way there from App settings. */
 export const DevicesEntry = ({ homes, onOpen }) => {
-  const home = otherHome(homes), count = homes.here?.devices.length ?? 0;
-  return html`<${Row} label=${home ? html`Your bots live on <${Shown} text=${home.name} />` : homes.here ? "Your bots live on this computer" : "Your bots’ home"}
-      help=${home || !count ? "See the same bots and chats on your phone and other computers." : count === 1 ? "1 other device can use them." : `${count} other devices can use them.`}>
+  const home = otherHome(homes), count = homes.here.devices.length;
+  return html`<${Row} label=${home ? html`Your bots live on <${Shown} text=${home.name} />` : "Your bots live on this computer"}
+      help=${home || !count ? "See the same bots and chats on your other computers." : count === 1 ? "1 other device can use them." : `${count} other devices can use them.`}>
     <button class="push" onClick=${onOpen}>Open Devices<${Icon} name="chevron" size=${10} /></button>
   </${Row}>`;
 };
@@ -185,9 +169,10 @@ export function DevicesPage({ homes, onBack, onClose }) {
     </div>
     <div class="scroll"><div class="preferences-page"><div class="settings-column">
       ${home && html`<${Joined} key=${home.id} at=${home} home=${home.id} place=${home.name} />`}
-      ${here && html`<${Here} here=${here} /><${Joined} key="here" at=${here} place="this computer" />`}
-      ${(here || homes.list.length > 0) && html`<${Homes} homes=${homes} />`}
-      <${Part} icon="link" title=${homes.list.length || here ? "Join another home" : "Join a home"}>
+      <${Here} here=${here} />
+      <${Joined} key="here" at=${here} place="this computer" />
+      <${Homes} homes=${homes} />
+      <${Part} icon="link" title="Join another home">
         <p class="row about">On the computer your bots live on, open Settings → Devices, choose Add a device and enter its code here.</p>
         <${JoinHome} homes=${homes} />
       </${Part}>
@@ -218,7 +203,7 @@ function Here({ here }) {
 
 /** The devices that may use the bots of this computer, or of the `home` with this id, and how to add one. `place` is what
  * to call it. */
-const Joined = ({ at, home, place }) => html`<${Part} icon="smartphone" title=${`Devices that joined ${place}`}>
+const Joined = ({ at, home, place }) => html`<${Part} icon="monitor" title=${`Devices that joined ${place}`}>
   ${at.devices ? html`<${DeviceList} at=${at} home=${home} place=${place} />`
     : html`<p class="row about" role="status">They show here, and you can add one, once ${place} can be reached.</p>`}
 </${Part}>`;
@@ -247,7 +232,7 @@ function DeviceList({ at: { invite, devices }, home, place }) {
       <button class="push" aria-label=${`Remove ${it.name}`} onClick=${() => setLeaving(it)}>Remove</button>
     </${Machine}>`)}
     ${invite ? html`<${Invite} key=${invite.code} invite=${invite} onCancel=${cancel} />` : html`<div class="row add-device">
-      <span>${devices.length ? "Add another one" : "No other device yet"}<small>Your phone or another computer${home && html`, to use the bots on <b><${Shown} text=${place} /></b>`}. The code works for 5 minutes.</small></span>
+      <span>${devices.length ? "Add another one" : "No other device yet"}<small>Another computer${home && html`, to use the bots on <b><${Shown} text=${place} /></b>`}. The code works for 5 minutes.</small></span>
       <button class="push default" onClick=${() => ask(inviteDevice(home))}>Add a device</button></div>`}
     <div class="device-news" role="status">${news && html`<p>${news.endsWith("added.") && html`<${Icon} name="check" size=${12} line=${2.2} />`}<${Shown} text=${news} /></p>`}</div>
     <${Trouble} text=${trouble} />
@@ -274,20 +259,18 @@ export function TimeLeft({ until }) {
 }
 
 /** The code to enter on the other device, for as long as it's good. */
-function Invite({ invite: { code, qr, until }, onCancel }) {
+function Invite({ invite: { code, link, until }, onCancel }) {
   const shown = useRef();
   useEffect(() => {
     shown.current.focus({ preventScroll: true });
     shown.current.closest(".invite").scrollIntoView({ block: "nearest" });
   }, []);
   return html`<div class="invite">
-    ${qr && html`<img src=${`data:image/svg+xml,${encodeURIComponent(qr)}`} alt="QR code with the same code" draggable=${false} />`}
-    <div>
-      <p>Open GucciBot on the other device, choose <b>On another computer of mine</b> and enter this code. A phone can also scan the picture.</p>
-      <${CodeShown} code=${code} place=${shown} />
-      <div class="invite-foot"><${TimeLeft} until=${until} />
-        <${CopyButton} text=${code} label="code" /><button class="push" onClick=${onCancel}>Cancel</button></div>
-    </div>
+    <p>On the other computer, open GucciBot, choose <b>On another computer of mine</b> and enter this code.</p>
+    <${CodeShown} code=${code} place=${shown} />
+    <p>Or copy the link and paste it on the other computer. On the same network, that works even without the internet.</p>
+    <div class="invite-foot"><${TimeLeft} until=${until} />
+      <${CopyButton} text=${link} label="link">Copy link</${CopyButton}><button class="push" onClick=${onCancel}>Cancel</button></div>
   </div>`;
 }
 
@@ -299,19 +282,19 @@ const standings = {
 };
 
 /** Every home this device knows, to go to another one. */
-function Homes({ homes: { current, list, here } }) {
+function Homes({ homes: { current, list } }) {
   const [trouble, ask] = useAsk(), [leaving, setLeaving] = useState(null);
   const use = (id, name) => current === id ? html`<span class="connected"><${Icon} name="done" size=${13} />In use</span>`
     : html`<button class="push" aria-label=${`Use ${name}`} onClick=${() => ask(switchHome(id))}>Use</button>`;
   return html`<${Part} icon="home" title="Homes">
-    ${here && html`<${Machine} name="This computer" icon="laptop" isOn about="With its own bots">${use("this", "this computer")}</${Machine}>`}
+    <${Machine} name="This computer" icon="laptop" isOn about="With its own bots">${use("this", "this computer")}</${Machine}>
     ${list.map(({ id, name, kind, standing }) => html`<${Machine} key=${id} name=${name} icon=${kindOf(kind)[1]} isOn=${standing.is === "connected"} trouble=${standing.is === "refused"} about=${standings[standing.is](standing)}>
       ${use(id, name)}
       <button class="tool" aria-label=${`Forget ${name}`} title="Forget" onClick=${() => setLeaving({ id, name })}><${Icon} name="trash" size=${12} /></button>
     </${Machine}>`)}
     <${Trouble} text=${trouble} />
     ${leaving && html`<${Confirm} title=${`Forget ${leaving.name}?`} label="Forget" onYes=${() => ask(forgetHome(leaving.id))} onClose=${() => setLeaving(null)}
-      stops=${`This device stops showing the bots and chats on ${leaving.name}.${leaving.id === current && here ? " You go back to the bots on this computer." : ""}`}
+      stops=${`This device stops showing the bots and chats on ${leaving.name}.${leaving.id === current ? " You go back to the bots on this computer." : ""}`}
       stays="They stay there, and keep working. To see them here again, you need a new code." />`}
   </${Part}>`;
 }

@@ -39,7 +39,7 @@ pub struct HomesSetup {
     pub app: String,
     /// Where a typed code and the account are looked for. Usually [`Relay::standard`].
     pub relay: Option<Relay>,
-    /// This computer as a home. A phone has none.
+    /// This computer as a home. The desktop app always has one.
     pub host: Option<Host>,
     pub file: HomesFile,
     pub secrets: HomesSecrets,
@@ -403,13 +403,14 @@ impl Inside {
             let number = state.next();
             let relay = state.relay_for_code().or_else(|| self.relay.clone());
             let (keys, me) = (self.secrets.get().keys, self.me());
+            let is_typed = !code.trim().starts_with("guccibot:");
             let task = tokio::spawn(async move {
                 let joined = match ticket {
                     Ok(ticket) => join(&keys, &me, &ticket, relay.as_ref()).await,
                     Err(error) => Err(error),
                 };
                 if let Some(homes) = this.upgrade() {
-                    homes.end_joining(number, joined.map_err(|error| say::why(&error)));
+                    homes.end_joining(number, joined.map_err(|error| say::why_not_joined(&error, is_typed)));
                 }
             });
             state.joining = Some(Try { number, joining: Joining::Asking, _task: Some(Task(task.abort_handle())) });

@@ -12,7 +12,7 @@ pub enum Error {
     /// It was used, it's too old, or it was tried too often. The home doesn't say which.
     #[error("That code doesn't work anymore. Get a new one.")]
     CodeOver,
-    #[error("There's no relay yet, so a typed code can't find the other computer. Scan its QR code on the same network.")]
+    #[error("There's no relay yet, so a typed code can't find the other computer. Paste its link on the same network.")]
     NoRelay,
     #[error("That's not the address of a relay. It starts with https://.")]
     NotARelay,

@@ -2,42 +2,31 @@
 // the verify skill in its server.
 
 const minutes = (count) => new Date(Date.now() + count * 60_000).toISOString();
-/** Looks like a QR code, and can't be scanned. */
-const picture = () => {
-  const eye = (x, y) => `M${x} ${y}h7v7h-7zm1 1v5h5v-5zm1 1h3v3h-3z`;
-  let dots = "", seed = 7;
-  for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    if (seed > 1.1e9 && !(x < 8 && y < 8) && !(x > 16 && y < 8) && !(x < 8 && y > 16)) dots += `M${x} ${y}h1v1h-1z`;
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><path fill-rule="evenodd" d="${eye(0, 0)}${eye(18, 0)}${eye(0, 18)}${dots}"/></svg>`;
-};
-
 const pc = { id: "this-pc", name: "Cameron’s PC", platform: "windows", isOn: true, lastSeen: minutes(0) };
-const phone = { id: "phone", name: "Cameron’s iPhone", platform: "ios", isOn: true, lastSeen: minutes(0) };
-const tablet = { id: "tablet", name: "Old tablet", platform: "android", isOn: false, lastSeen: "2026-01-04T18:20:00Z" };
-const studio = { id: "studio", name: "Cameron’s MacBook", kind: "mac", standing: { is: "connected", route: "local" }, invite: null, devices: [pc, phone] };
+const laptop = { id: "laptop", name: "Cameron’s laptop", platform: "windows", isOn: true, lastSeen: minutes(0) };
+/** From a version that knows another kind of device. */
+const old = { id: "old", name: "Old laptop", platform: "other", isOn: false, lastSeen: "2026-01-04T18:20:00Z" };
+const studio = { id: "studio", name: "Cameron’s MacBook", kind: "mac", standing: { is: "connected", route: "local" }, invite: null, devices: [pc, laptop] };
 const server = { id: "server", name: "my-vm", kind: "linux", standing: { is: "connected", route: "relay" }, invite: null, devices: [pc] };
 
 const inAccount = {
   is: "in", email: "cameron@example.com", asked: null,
   homes: [{ id: "studio", name: "Cameron’s MacBook", kind: "mac", isOn: true }, { id: "server", name: "my-vm", kind: "linux", isOn: false }],
-  devices: [{ id: "a1", name: "Cameron’s PC", platform: "windows", isThis: true, lastSeen: minutes(0) }, { id: "a2", name: "Cameron’s iPhone", platform: "ios", isThis: false, lastSeen: "2026-01-04T18:20:00Z" }],
+  devices: [{ id: "a1", name: "Cameron’s PC", platform: "windows", isThis: true, lastSeen: minutes(0) }, { id: "a2", name: "Cameron’s laptop", platform: "windows", isThis: false, lastSeen: "2026-01-04T18:20:00Z" }],
 };
 
-/** `alone` knows no other computer. With `devices` a phone and a tablet joined this one, and it knows two homes. In
- * `elsewhere` the bots live on the MacBook. A `phone` has no bots of its own, and hasn't joined a home yet.
+/** `alone` knows no other computer. With `devices` two laptops joined this one, and it knows two homes. In
+ * `elsewhere` the bots live on the MacBook.
  * `account` is "out" where signing in is there, and "in" for who did, with the two homes in it or none for "empty". */
 export function seedHomes(how = "alone", account = null) {
-  return { ...seed(how), offered: null, canScan: false, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
+  return { ...seed(how), offered: null, asks: [], account: account && structuredClone(account === "out" ? { is: "out" } : account === "empty" ? { ...inAccount, homes: [] } : inAccount) };
 }
 
 function seed(how) {
   const here = { id: "pc", name: "Cameron’s PC", isShared: false, problem: null, invite: null, devices: [] };
-  if (how === "phone") return { current: null, list: [], here: null, joining: null };
   if (how === "alone") return { current: "this", list: [], here, joining: null };
   return structuredClone({ current: how === "elsewhere" ? "studio" : "this", list: [studio, server],
-    here: how === "devices" ? { ...here, isShared: true, devices: [phone, tablet] } : here, joining: null });
+    here: how === "devices" ? { ...here, isShared: true, devices: [laptop, old] } : here, joining: null });
 }
 
 /** What the commands do to `state.homes`. `changed()` is told of each change, also one that comes later. `moved(id)` is
@@ -57,7 +46,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     Object.assign(home, { standing }, standing.is !== "connected" ? { invite: null, devices: null } : !home.devices && { devices: structuredClone(devices) });
   };
   /** This computer, or the home it's about. */
-  const at = (home) => home && home !== "this" ? find(home) : homes.here ?? find(homes.current);
+  const at = (home) => home && home !== "this" ? find(home) : homes.here;
   const use = (id) => {
     clearTimeout(timers.use);
     if (homes.account?.asked) homes.account.asked = null;
@@ -75,7 +64,8 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     homes: () => homes,
     invite_device({ home }) {
       if (at(home) === homes.here && !homes.here.isShared) throw "Other devices can’t join this computer yet. Turn that on first.";
-      at(home).invite = { code: ["7KQ4-M2XP", "R8TW-3HNC"][codes++ % 2], qr: picture(), until: minutes(5) };
+      const code = ["7KQ4-M2XP", "R8TW-3HNC"][codes++ % 2];
+      at(home).invite = { code, link: `guccibot://join/${code.replace("-", "")}?at=192.168.1.20%3A4711`, until: minutes(5) };
     },
     cancel_invite({ home }) { at(home).invite = null; },
     join_home({ code }) {
@@ -83,20 +73,16 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
       Object.assign(homes, { joining: { is: "asking" }, offered: null });
       if (how === "hold") return;
       later("join", () => {
-        if (how) return homes.joining = { is: "failed", why: how === "fail" ? "No computer answered. Check that it’s on and shows its code." : "That code is wrong or ran out. Get a new one there." };
+        if (how) return homes.joining = { is: "failed", why: how === "fail" ? "Couldn’t reach the internet. Check your connection. If both computers are on the same network, copy the link there and paste it here instead." : "That code is wrong or ran out. Get a new one there." };
         const joined = known.find(({ id }) => id === homes.account?.asked?.home) ?? (code.startsWith("R8TW") ? server : studio);
         if (!find(joined.id)) homes.list.push(structuredClone(joined));
         homes.joining = { is: "joined", id: joined.id };
       });
     },
-    scan_code() {
-      const how = [state.next, state.next = null][0];
-      return how === "close" ? null : how ? "https://example.com" : "guccibot://join/7KQ4M2XP?at=192.168.1.20%3A4711";
-    },
     use_home: ({ id }) => use(id),
     forget_home({ id }) {
       homes.list = homes.list.filter((it) => it.id !== id);
-      if (homes.current === id) use(homes.here ? "this" : null);
+      if (homes.current === id) use("this");
     },
     rename_here({ name }) { homes.here.name = name; },
     remove_device({ id, home }) { at(home).devices = at(home).devices.filter((it) => it.id !== id); },
@@ -135,7 +121,7 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     /** Runs a command as the app does, and tells of what it changed. */
     commands: Object.fromEntries(Object.entries(commands).map(([name, work]) => [name, (args) => {
       const result = work(args ?? {});
-      if (["homes", "scan_code"].includes(name)) return result;
+      if (name === "homes") return result;
       changed();
       return null;
     }])),
@@ -151,16 +137,16 @@ export function standInHomes(state, { changed, moved = () => {}, wait = 1000 }) 
     },
     /** A device in the account asks to join. Its code comes a moment later. */
     knock() {
-      const ask = { id: "ask", home: homes.current, name: "Cameron’s new iPhone", platform: "ios", at: minutes(0), code: null, until: null };
+      const ask = { id: "ask", home: homes.current, name: "Cameron’s new laptop", platform: "windows", at: minutes(0), code: null, until: null };
       homes.asks.push(ask);
       changed();
       later("knock", () => Object.assign(ask, { code: "R8TW-3HNC", until: minutes(5) }));
     },
     /** Another device used the code that shows. */
     arrive() {
-      const home = [homes.here, ...homes.list].find((it) => it?.invite);
+      const home = [homes.here, ...homes.list].find((it) => it.invite);
       home.invite = null;
-      home.devices.push({ id: "ipad", name: "Kitchen iPad", platform: "ios", isOn: true, lastSeen: minutes(0) });
+      home.devices.push({ id: "kitchen", name: "Kitchen laptop", platform: "mac", isOn: true, lastSeen: minutes(0) });
       changed();
     },
   };

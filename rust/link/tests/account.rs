@@ -69,7 +69,7 @@ impl Server {
 
     async fn sign_in(&self, email: &str) -> Account {
         let sent = send_code(self.relay(), email).await.unwrap();
-        sent.enter(&self.code(), &phone()).await.unwrap()
+        sent.enter(&self.code(), &pc()).await.unwrap()
     }
 }
 
@@ -135,10 +135,10 @@ account_tests! {
         let code = server.code();
         let wrong = if code == "000000" { "000001" } else { "000000" };
         for typed in [wrong, "", "12345", "abcdef"] {
-            assert_eq!(sent.enter(typed, &phone()).await, Err(Error::WrongCode));
+            assert_eq!(sent.enter(typed, &pc()).await, Err(Error::WrongCode));
         }
-        let account = sent.enter(&format!(" {} {}", &code[..3], &code[3..]), &phone()).await.unwrap();
-        assert_eq!(sent.enter(&code, &phone()).await, Err(Error::CodeOver));
+        let account = sent.enter(&format!(" {} {}", &code[..3], &code[3..]), &pc()).await.unwrap();
+        assert_eq!(sent.enter(&code, &pc()).await, Err(Error::CodeOver));
         assert_eq!(account.email, "ada@example.com");
 
         let home = home(Listen::Off, Some(relay.clone())).await;
@@ -150,13 +150,13 @@ account_tests! {
         let mut asked = account.ask(&listed.homes[0].id).await.unwrap();
         assert_eq!(asked.next().await, Some(Answer::Waiting { is_on: true }));
         let ask = one_ask(&rung).await;
-        assert_eq!((ask.name.as_str(), ask.platform), ("Test phone", Platform::Ios));
+        assert_eq!((ask.name.as_str(), ask.platform), ("Test PC", Platform::Windows));
         let invite = home.home.invite().await.unwrap();
         rung.bell.showed(&ask.id);
         answer(&mut asked, Answer::Shown).await;
 
         let keys = Keys::new();
-        let known = soon(join(&keys, &phone(), &invite.code.parse().unwrap(), listed.homes[0].relay.as_ref())).await.unwrap();
+        let known = soon(join(&keys, &pc(), &invite.code.parse().unwrap(), listed.homes[0].relay.as_ref())).await.unwrap();
         let device = device(keys, known);
         meet(&home.home, &device.device).await;
         asked.withdraw().await.unwrap();

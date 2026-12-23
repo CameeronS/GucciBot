@@ -54,8 +54,8 @@ it("keeps no code or token in what it stores, logs or answers, and nothing of a 
   const { request, text } = await call(url, "POST", "/codes", { body: { email } });
   answers.push(text);
   const pending = box.codeFor(email);
-  const phone = await signIn(url, box, email);
-  const { token } = phone;
+  const device = await signIn(url, box, email);
+  const { token } = device;
   const home = await addHome(url, token);
   const line = hear(url, home.token);
   await line.next();

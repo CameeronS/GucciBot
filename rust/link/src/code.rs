@@ -4,7 +4,6 @@ use std::{
     str::FromStr,
 };
 
-use qrcode::{EcLevel, QrCode, render::svg};
 use url::Url;
 
 use crate::{Error, Relay, Result, keys::random};
@@ -63,10 +62,10 @@ impl FromStr for Code {
     }
 }
 
-/// A code, and what its QR code adds: the relay, and the home's addresses, with which joining works without a relay.
+/// A code, and what its link adds: the relay, and the home's addresses, with which joining works without a relay.
 ///
-/// Parse what the user typed, pasted or scanned: a code, or a `guccibot://join/…` link. Such a link can come from any
-/// website, so ask the user before joining with one that they didn't scan or paste in GucciBot itself.
+/// Parse what the user typed or pasted: a code, or a `guccibot://join/…` link. Such a link can come from any
+/// website, so ask the user before joining with one that they didn't paste in GucciBot itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub code: Code,
@@ -89,13 +88,6 @@ impl Ticket {
             link.query_pairs_mut().append_pair("relay", &relay.to_string());
         }
         link.into()
-    }
-
-    /// The link as a QR code: an `<svg>` in black on white.
-    pub fn qr(&self) -> String {
-        let code = QrCode::with_error_correction_level(self.link(), EcLevel::M).expect("the link is short");
-        let image = code.render::<svg::Color>().build();
-        image[image.find("<svg").expect("it's an SVG")..].into()
     }
 }
 

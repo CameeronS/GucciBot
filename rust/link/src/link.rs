@@ -25,7 +25,7 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 const LEAVE_WITHIN: Duration = Duration::from_secs(5);
 /// A longer frame goes in parts of this size.
 const PART: usize = 32 * 1024;
-/// How many parts may be on their way. Without a limit, a slow phone's would pile up in the relay. An answer to
+/// How many parts may be on their way. Without a limit, a slow device's would pile up in the relay. An answer to
 /// [`Kind::Ask`] waits behind them, so together they have to fit through a slow line in less than [`ANSWER_WITHIN`].
 const WINDOW: usize = 8;
 /// Frames that wait to be sent. [`Link::send`] waits when there are more.

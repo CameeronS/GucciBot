@@ -90,7 +90,7 @@ async fn start_device(ticket: &Ticket, relay: Option<Relay>) -> Result<Device, B
 async fn both(relay: Option<Relay>) -> Done {
     let home = start_home(relay.clone()).await;
     let invite = home.invite().await?;
-    println!("home:   the code is {}, and the link in its QR code {}", invite.code, invite.link);
+    println!("home:   the code is {}, and its link {}", invite.code, invite.link);
     let device = start_device(&invite.link.parse()?, relay).await?;
     let link = device.next().await.ok_or("no link")?;
     link.send(Frame::Json("hello from the device".into())).await?;

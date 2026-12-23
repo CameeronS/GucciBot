@@ -19,7 +19,7 @@ use worker::*;
 async fn joined_by_code(home: &TestHome, relay: &Relay) -> TestDevice {
     let keys = Keys::new();
     let code = home.home.invite().await.unwrap().code;
-    device(keys.clone(), soon(join(&keys, &phone(), &code.parse().unwrap(), Some(relay))).await.unwrap())
+    device(keys.clone(), soon(join(&keys, &pc(), &code.parse().unwrap(), Some(relay))).await.unwrap())
 }
 
 fn is_off(standing: &Standing) -> bool {
@@ -51,13 +51,13 @@ relay_tests! {
         let worker = Worker::start().await;
         let home = home(Listen::Off, Some(worker.relay.clone())).await;
         let invite = home.home.invite().await.unwrap();
-        let try_with = async |ticket: Ticket| soon(join(&Keys::new(), &phone(), &ticket, Some(&worker.relay))).await;
+        let try_with = async |ticket: Ticket| soon(join(&Keys::new(), &pc(), &ticket, Some(&worker.relay))).await;
         assert_eq!(try_with(changed(&invite.code, 8)).await, Err(Error::WrongCode));
         assert_eq!(try_with(changed(&invite.code, 0)).await, Err(Error::NoSuchCode));
 
         let keys = Keys::new();
         let ticket = invite.code.parse().unwrap();
-        let known = soon(join(&keys, &phone(), &ticket, Some(&worker.relay))).await.unwrap();
+        let known = soon(join(&keys, &pc(), &ticket, Some(&worker.relay))).await.unwrap();
         let device = device(keys, known);
         let (ours, theirs) = meet(&home.home, &device.device).await;
         assert_eq!((ours.route(), theirs.route()), (Route::Relay, Route::Relay));
@@ -75,7 +75,7 @@ relay_tests! {
         let code: Ticket = home.home.invite().await.unwrap().code.parse().unwrap();
         home.home.cancel_invite();
         sleep(Duration::from_millis(500)).await;
-        assert_eq!(soon(join(&Keys::new(), &phone(), &code, Some(&worker.relay))).await, Err(Error::NoSuchCode));
+        assert_eq!(soon(join(&Keys::new(), &pc(), &code, Some(&worker.relay))).await, Err(Error::NoSuchCode));
     }
 
     async fn a_stranger_gets_no_word_from_the_home() {
@@ -115,7 +115,7 @@ relay_tests! {
         let home = home(Listen::Off, Some(relay.clone())).await;
         let code = home.home.invite().await.unwrap().code.replace('-', "");
         let keys = Keys::new();
-        let known = soon(join(&keys, &phone(), &code.parse().unwrap(), Some(&relay))).await.unwrap();
+        let known = soon(join(&keys, &pc(), &code.parse().unwrap(), Some(&relay))).await.unwrap();
         let device = device(keys, known);
         let (ours, theirs) = meet(&home.home, &device.device).await;
         let data = b"a picture of the cat ".repeat(10_000);
@@ -138,7 +138,7 @@ relay_tests! {
         let bytes = |hex: &str| (0..32).map(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap()).collect::<Vec<_>>();
         let secrets = [
             code.as_bytes(), &code.as_bytes()[3..], b"the user's words", b"hello", b"said", b"view", b"picture of", b"a photo",
-            b"Test phone", b"Test home", b"ios", home_key.as_bytes(), device_key.as_bytes(), &bytes(&home_key), &bytes(&device_key),
+            b"Test PC", b"Test home", b"windows", home_key.as_bytes(), device_key.as_bytes(), &bytes(&home_key), &bytes(&device_key),
         ];
         for secret in secrets {
             assert!(!saw(secret), "the relay saw {:?}", String::from_utf8_lossy(secret));
