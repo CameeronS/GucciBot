@@ -125,7 +125,11 @@ export function JoinHome({ homes, label = "Join", autofocus, offered = homes.off
     return () => clearTimeout(wait);
   }, [came]);
   useEffect(() => {
-    if (isAsked && joining?.is === "joined" && homes.current !== joining.id) ask(switchHome(joining.id));
+    if (!isAsked || joining?.is !== "joined") return;
+    if (homes.current !== joining.id) ask(switchHome(joining.id));
+    // Each code works once.
+    setText("");
+    setAsked(false);
   }, [joining]);
   // What to type again comes first after trouble.
   useEffect(() => { if (trouble && !isBusy) field.current.focus({ preventScroll: true }); }, [trouble, isBusy]);
