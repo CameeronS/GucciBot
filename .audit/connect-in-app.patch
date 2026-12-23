@@ -1,0 +1,385 @@
+diff --git a/rust/app/src/bots.rs b/rust/app/src/bots.rs
+index 7080e80..d596319 100644
+--- a/rust/app/src/bots.rs
++++ b/rust/app/src/bots.rs
+@@ -9,7 +9,10 @@ use futures_util::{
+     future::{BoxFuture, ready},
+ };
+ use guccibot_core::{orders::ThreadRef, place, roster::Appearance};
+-use guccibot_home::kept::{self, Kept};
++use guccibot_home::{
++    JoinedSound,
++    kept::{self, Kept},
++};
+ use guccibot_homes::{
+     Current, File, Homes, HomesSetup, Host, HostSetup, Outcome, Picture, Seat as _, TABLE, Told, Way, link::Listen, way,
+ };
+@@ -24,8 +27,6 @@ use crate::{
+     windows,
+ };
+ 
+-/// Until a device can send the words it heard and say the ones it gets.
+-const CANT_TALK: &str = "You can’t talk to bots on another computer yet. You can type to them.";
+ const IN_A_WINDOW: &str = "Open GucciBot’s window to do that.";
+ const ON_THE_WAY: &str = "You just went to other bots. Try again.";
+ #[cfg(debug_assertions)]
+@@ -40,6 +41,8 @@ pub struct Bots {
+     seat: Seat,
+     /// All the homes this computer knows, and itself as one. A demo has none.
+     homes: Option<Homes>,
++    /// What the user says to the bots of another home, and hears from them. A demo has none.
++    sound: Option<Arc<JoinedSound>>,
+     #[cfg(debug_assertions)]
+     pub host: Option<Host>,
+     now: Mutex<Now>,
+@@ -92,7 +95,6 @@ impl Own {
+         let mut view = view.clone();
+         if let (Value::Object(view), Value::Object(own)) = (&mut view, json!(self)) {
+             view.extend(own);
+-            view.insert("cantTalk".into(), CANT_TALK.into());
+         }
+         view
+     }
+@@ -117,7 +119,6 @@ pub struct Shown {
+     pub shows_in_tray: bool,
+     pub theme: Theme,
+     pub app_icon: AppIcon,
+-    cant_talk: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Deserialize)]
+@@ -168,7 +169,6 @@ impl Default for Shown {
+             shows_in_tray: false,
+             theme: Theme::default(),
+             app_icon: AppIcon::default(),
+-            cant_talk: None,
+         }
+     }
+ }
+@@ -203,7 +203,7 @@ impl Shown {
+     }
+ 
+     pub fn can_talk(&self) -> bool {
+-        self.phase.is_usable() && self.cant_talk.is_none()
++        self.phase.is_usable()
+     }
+ }
+ 
+@@ -253,7 +253,7 @@ pub fn before(windows: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl
+ 
+ impl Bots {
+     /// The app takes devices in once the user shares its bots, and only then listens for any.
+-    pub fn start(app: &AppHandle, home: Home, seat: Seat) -> Self {
++    pub fn start(app: &AppHandle, home: Home, seat: Seat, sound: Arc<JoinedSound>) -> Self {
+         let folder = place::support();
+         let tell = app.clone();
+         let (host, homes) = tauri::async_runtime::block_on(async {
+@@ -275,6 +275,7 @@ impl Bots {
+                 app: app.package_info().version.to_string(),
+                 relay: kept::relay(),
+                 host: Some(host.clone()),
++                sound: Some(sound.clone()),
+                 file,
+                 secrets,
+                 save_file,
+@@ -299,6 +300,7 @@ impl Bots {
+             home: Some(home),
+             seat,
+             homes: Some(homes),
++            sound: Some(sound),
+             #[cfg(debug_assertions)]
+             host: Some(host),
+             now: Mutex::new(now),
+@@ -322,7 +324,15 @@ impl Bots {
+             shown: Arc::new(Shown::read(&json!(view))),
+             is_looking: false,
+         };
+-        Self { app: app.clone(), home: None, seat: Seat::showing(view), homes: None, host: None, now: Mutex::new(now) }
++        Self {
++            app: app.clone(),
++            home: None,
++            seat: Seat::showing(view),
++            homes: None,
++            sound: None,
++            host: None,
++            now: Mutex::new(now),
++        }
+     }
+ 
+     fn now(&self) -> MutexGuard<'_, Now> {
+@@ -364,6 +374,9 @@ impl Bots {
+         let (app, are_here) = (&self.app, self.are_here());
+         match change {
+             Change::View(view) => {
++                if let Some(sound) = &self.sound {
++                    sound.keep_ready(view.keeps_ready);
++                }
+                 let own = Own::new(&view);
+                 let is_new = std::mem::replace(&mut self.now().own, own.clone()) != own;
+                 if are_here {
+@@ -383,6 +396,15 @@ impl Bots {
+         }
+     }
+ 
++    /// The same for the sound of this computer while it uses another home. There's nothing else that it tells.
++    pub fn hear_there(&self, change: Change) {
++        match change {
++            Change::Level(level) => _ = self.app.emit("level", level),
++            Change::Heard => crate::play_heard(),
++            _ => {}
++        }
++    }
++
+     /// Something happened to the homes this computer knows, or to the bots of the one it shows.
+     fn told(&self, told: Told) {
+         let app = &self.app;
+@@ -482,6 +504,24 @@ impl Bots {
+         }
+     }
+ 
++    /// The same for the bots of another home. Going away from those ends all of it by itself.
++    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
++    pub fn hush_there(&self) {
++        let shown = self.shown();
++        if self.are_here() {
++            return;
++        }
++        if shown.is_hands_free {
++            self.voice("hangUp");
++        }
++        if shown.is_recording {
++            self.voice("cancelRecording");
++        }
++        if shown.phase == Phase::Dictating {
++            self.voice("finishDictation");
++        }
++    }
++
+     /// Whether the user looks at the window. Only the bots they see there count as seen.
+     pub fn look(&self, on: bool) {
+         if std::mem::replace(&mut self.now().is_looking, on) == on {
+@@ -492,11 +532,9 @@ impl Bots {
+         self.does(json!({"do": "look", "on": on}));
+     }
+ 
+-    /// For what the user says and hears here. Other bots can't be talked to yet.
+-    pub fn voice(&self, act: Act) {
+-        if self.are_here() {
+-            self.seat.act(act);
+-        }
++    /// For what the user says, by the name of the act.
++    pub fn voice(&self, act: &str) {
++        self.does(json!({"do": act}));
+     }
+ 
+     /// Something from a menu, as the pages would send it.
+@@ -523,7 +561,6 @@ impl Bots {
+         }
+         let name = act["do"].as_str().unwrap_or_default();
+         match way(name, &act) {
+-            Some(Way::Device) if ["startCall", "startDictation", "talk"].contains(&name) => fail(CANT_TALK),
+             Some(Way::Device) => here(act),
+             _ => self.there(|homes| homes.command("act", json!({"act": act}))),
+         }
+@@ -672,9 +709,8 @@ mod tests {
+             assert_eq!(page[own], json!(here)[own], "{own}");
+         }
+         assert_eq!((&page["bots"], &page["lines"]), (&json!(there)["bots"], &json!(there)["lines"]));
+-        assert_eq!(page["cantTalk"], CANT_TALK);
+         let shown = Shown::deserialize(&page).unwrap();
+-        assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", false));
++        assert_eq!((shown.bot().unwrap().name.as_str(), shown.can_talk()), ("Ada", true));
+         assert!(Shown::read(&json!(here)).can_talk());
+     }
+ 
+diff --git a/rust/app/src/main.rs b/rust/app/src/main.rs
+index d4ce199..85c9bdb 100644
+--- a/rust/app/src/main.rs
++++ b/rust/app/src/main.rs
+@@ -60,7 +60,6 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
+ use crate::{
+     bot::{DeviceId, Home, Setup},
+     bots::Bots,
+-    view::Act,
+ };
+ 
+ /// The file the user picks.
+@@ -345,10 +344,10 @@ fn main() {
+     let hotkey = tauri_plugin_global_shortcut::Builder::new().with_handler(|app, keys, event| {
+         let is_escape = keys.key == Code::Escape && !HOTKEY.lock().unwrap().ends_with("Escape");
+         let act = match event.state {
+-            ShortcutState::Pressed if is_escape => Act::CancelRecording,
++            ShortcutState::Pressed if is_escape => "cancelRecording",
+             ShortcutState::Released if is_escape => return,
+-            ShortcutState::Pressed => Act::Talk,
+-            ShortcutState::Released => Act::SendRecording,
++            ShortcutState::Pressed => "talk",
++            ShortcutState::Released => "sendRecording",
+         };
+         if let Some(bots) = app.try_state::<Bots>() {
+             bots.voice(act);
+@@ -426,6 +425,8 @@ fn main() {
+             #[cfg(not(any(windows, target_os = "macos")))]
+             let launch_at_login = None;
+             let hotkey = Arc::new(move |keys: Option<&str>| listen_for(&system, keys));
++            // For while the windows show the bots of another home. It has its own line, as each one counts its sentences.
++            let (sounds, heard) = (senses::real(Some(elevenlabs.clone())), app.clone());
+             let senses = bot::Senses { hotkey, copy: Arc::new(copy), launch_at_login, ..senses::real(Some(elevenlabs)) };
+             let setup = Setup::real();
+             // A copy that's being verified leaves the user's own settings alone.
+@@ -433,9 +434,11 @@ fn main() {
+             if !stand_in::is_on() {
+                 setup.take_over(|| swift::saved().map(|it| it.settings()));
+             }
++            let hear = move |change| bots::with(&heard, |bots| bots.hear_there(change));
++            let sound = Arc::new(guccibot_home::JoinedSound::start(&setup, sounds, hear));
+             let home = Home::start(setup, notice);
+             let seat = home.sit(DeviceId::Home, senses, move |change| bots::with(&to, |bots| bots.hear(change)));
+-            app.manage(Bots::start(app, home, seat));
++            app.manage(Bots::start(app, home, seat, sound));
+             bots::open_early(app);
+             waking::start(app);
+             #[cfg(debug_assertions)]
+diff --git a/rust/app/src/menus.rs b/rust/app/src/menus.rs
+index 65cb1ab..390ee43 100644
+--- a/rust/app/src/menus.rs
++++ b/rust/app/src/menus.rs
+@@ -14,7 +14,7 @@ use tauri::{
+ use crate::{
+     bots::{self, Bot, Shown},
+     journal,
+-    view::{Act, Phase},
++    view::Phase,
+     windows,
+ };
+ 
+@@ -193,13 +193,13 @@ pub fn choose(app: &AppHandle, id: &str) {
+         "microphone" => crate::open_microphone_settings(),
+         "newBot" => windows::show_main(app, bots.shown().phase.is_usable().then_some("newBot")),
+         "startCall" => {
+-            bots.voice(Act::StartCall);
++            bots.voice("startCall");
+             windows::call_started(app);
+         }
+-        "finishDictation" => bots.voice(Act::FinishDictation),
+-        "cancelDictation" => bots.voice(Act::CancelDictation),
+-        "mute" => bots.voice(Act::ToggleMute),
+-        "hangUp" => bots.voice(Act::HangUp),
++        "finishDictation" => bots.voice("finishDictation"),
++        "cancelDictation" => bots.voice("cancelDictation"),
++        "mute" => bots.voice("toggleMute"),
++        "hangUp" => bots.voice("hangUp"),
+         "stop" => bots.does(stop()),
+         "hideBar" => windows::close_bar(app),
+         _ => {
+@@ -374,6 +374,7 @@ fn as_text(items: Vec<Item>) -> String {
+ #[cfg(all(test, debug_assertions))]
+ mod tests {
+     use super::*;
++    use crate::view::Act;
+ 
+     fn view(shot: &str) -> Shown {
+         Shown::read(&json!(crate::demo::shots().into_iter().find(|it| it.name == shot).unwrap().view))
+@@ -411,14 +412,6 @@ mod tests {
+         assert_eq!(acts, known);
+     }
+ 
+-    #[test]
+-    fn a_call_can_only_begin_where_the_bots_can_be_talked_to() {
+-        let mut page = json!(crate::demo::shots().into_iter().find(|it| it.name == "chat").unwrap().view);
+-        assert!(written(&Shown::read(&page)).contains(", Start Hands-free, "));
+-        page["cantTalk"] = "Not yet.".into();
+-        assert!(written(&Shown::read(&page)).contains(", [Start Hands-free], "));
+-    }
+-
+     #[test]
+     fn the_bar_can_be_hidden_unless_it_is_recording() {
+         assert_eq!(as_text(bar_items(&view("chat"))), "Open Chat, Hide Bar");
+diff --git a/rust/app/src/windows.rs b/rust/app/src/windows.rs
+index 95922da..7c8ee0b 100644
+--- a/rust/app/src/windows.rs
++++ b/rust/app/src/windows.rs
+@@ -24,7 +24,7 @@ use crate::{
+     bot::{app_icon, face},
+     bots::{self, Shown},
+     journal, menus, update,
+-    view::{self, Act, AppIcon, Icon, Phase},
++    view::{self, AppIcon, Icon, Phase},
+ };
+ 
+ type Builder<'a> = WebviewWindowBuilder<'a, Wry, AppHandle>;
+@@ -228,6 +228,7 @@ pub fn go_to_background(app: &AppHandle) {
+     log::info!("The user quit, so GucciBot runs on in the background");
+     let bots = bots::of(app);
+     bots.hush();
++    bots.hush_there();
+     if let Some(chat) = app.get_webview_window("main")
+         && !put_away(&chat.as_ref().window())
+     {
+@@ -314,7 +315,7 @@ fn put_away(window: &Window) -> bool {
+         _ = app.emit_to("main", "window-hidden", true);
+     }
+     if shown.phase == Phase::Dictating {
+-        bots.voice(Act::FinishDictation);
++        bots.voice("finishDictation");
+     }
+     can_hide
+ }
+diff --git a/rust/home/src/bot/tests/homes.rs b/rust/home/src/bot/tests/homes.rs
+index b979ab4..bb03177 100644
+--- a/rust/home/src/bot/tests/homes.rs
++++ b/rust/home/src/bot/tests/homes.rs
+@@ -35,6 +35,7 @@ impl Joined {
+             app: "test".into(),
+             relay: None,
+             host: None,
++            sound: None,
+             file: HomesFile::default(),
+             secrets: HomesSecrets::default(),
+             save_file: Box::new(|_| Ok(())),
+@@ -130,7 +131,7 @@ async fn a_joined_device_can_do_everything_on_the_list() {
+                 assert_eq!(joined.give(name, with, file, data).await, Ok(Value::Null), "{name}");
+             }
+             Way::Bytes => assert!(["icon", "image"].contains(name), "try {name} below too"),
+-            Way::Host | Way::Homes | Way::Device | Way::AtHome(_) => continue,
++            Way::Host | Way::Homes | Way::Device | Way::Voice | Way::AtHome(_) => continue,
+         }
+         count += 1;
+     }
+diff --git a/rust/home/src/bot/tests/joined.rs b/rust/home/src/bot/tests/joined.rs
+index e51dc84..8038d78 100644
+--- a/rust/home/src/bot/tests/joined.rs
++++ b/rust/home/src/bot/tests/joined.rs
+@@ -56,6 +56,8 @@ impl Engine for Bots {
+         let senses = Senses { load_voice: None, ..self.unused.senses() };
+         Box::new(Sitting { seat: self.home.sit(DeviceId::Linked(device.into()), senses, hear), carried: self.carried.clone() })
+     }
++
++    fn keep_only(&self, _: &[String]) {}
+ }
+ 
+ impl guccibot_homes::Seat for Sitting {
+diff --git a/rust/home/src/engine.rs b/rust/home/src/engine.rs
+index cdf51c6..75c0b59 100644
+--- a/rust/home/src/engine.rs
++++ b/rust/home/src/engine.rs
+@@ -11,7 +11,7 @@ use guccibot_core::{
+     question::Picked,
+     vault::{Auth, Secret, SecretName},
+ };
+-use guccibot_homes::{Engine, File, Outcome, Picture, Tell};
++use guccibot_homes::{Engine, File, Hears, Outcome, Picture, Say, Tell};
+ use serde::{Serialize, de::DeserializeOwned};
+ use serde_json::Value;
+ 
+@@ -79,6 +79,10 @@ impl guccibot_homes::Seat for Seat {
+     fn take(&self, what: &str, with: Value, file: File) -> BoxFuture<'static, Outcome> {
+         self.receive(what, with, file).unwrap_or_else(|why| ready(Err(why)).boxed())
+     }
++
++    fn speech(&self, say: Say) -> Option<Hears> {
++        Some(Seat::speech(self, say))
++    }
+ }
+ 
+ type Work = Outcome<BoxFuture<'static, Outcome>>;
