@@ -230,10 +230,10 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
   longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
 - **Only so much waits**, on both sides, however slow the link is or whatever the other side does:
-  - A device has up to 48 MB of acts, asks and files open. They're counted before they wait for anything, and what doesn't
-    fit any more fails at once with "That's too much at once. Wait a moment and try again.". There's room again as soon as
-    something is answered, given up or forgotten. The home counts the same for itself, and does up to 64 things for a device
-    at once. An act counts until the bots have done it.
+  - A device has up to 48 MB of acts, asks and files open, for all of its homes together. They're counted before they wait
+    for anything, and what doesn't fit any more fails at once with "That's too much at once. Wait a moment and try again.".
+    There's room again as soon as something is answered, given up or forgotten. The home counts the same for itself, and
+    does up to 64 things for a device at once. An act counts until the bots have done it.
   - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
     place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
   - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The

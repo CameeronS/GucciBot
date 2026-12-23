@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Semaphore, mpsc, oneshot},
+    sync::{mpsc, oneshot},
     task::AbortHandle,
 };
 
@@ -104,10 +104,8 @@ pub struct Entry {
     pub view: Option<Arc<Value>>,
     /// The pictures that the view mentions, as far as they were shown.
     pub pictures: HashMap<Mention, Picture>,
-    /// Nothing gets in here without its share of `room`.
+    /// Nothing gets in here without its share of the device's room.
     pub orders: mpsc::UnboundedSender<Order>,
-    /// So many bytes more may be open.
-    pub room: Arc<Semaphore>,
     pub _task: Task,
 }
 
