@@ -718,6 +718,31 @@ mod tests {
         assert!(shelf.find("audit", false).unwrap().unwrap().text.contains("Review changes."));
     }
 
+    #[cfg(feature = "direct")]
+    #[test]
+    fn a_skill_from_another_home_never_takes_the_place_of_another_ones() {
+        let library = |value| serde_json::from_value::<Library>(value).unwrap();
+        let mut here = library(serde_json::json!({
+            "saved": {"baking": {"owner": "a", "body": "Quickly."}, "tea": {"owner": null, "body": "Hot."}},
+            "access": {},
+        }));
+        let come = library(serde_json::json!({
+            "saved": {
+                "baking": {"owner": "w", "body": "Slowly."},
+                "tea": {"owner": null, "body": "Hot."},
+                "secret": {"owner": "stays", "body": "Not for here."},
+            },
+            "access": {"w": {"baking": true, "tea": false}},
+        }));
+        let bots = BTreeMap::from([("w".to_string(), "w".to_string())]);
+        for _ in 0..2 {
+            here.take_in(come.clone(), &bots);
+            let saved: Vec<_> = here.saved.iter().map(|(name, skill)| (name.as_str(), skill.body.as_str())).collect();
+            assert_eq!(saved, [("baking", "Quickly."), ("baking-2", "Slowly."), ("tea", "Hot.")]);
+            assert_eq!(here.access["w"], BTreeMap::from([("baking-2".into(), true), ("tea".into(), false)]));
+        }
+    }
+
     fn shelf(skills: &[(&str, &str)]) -> Shelf {
         let mut shelf = Shelf::new("one".into(), true, None, Library::default(), PathBuf::new(), PathBuf::new());
         for (name, owner) in skills {
