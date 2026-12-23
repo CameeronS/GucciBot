@@ -95,6 +95,25 @@ async fn a_lost_link_ends_it_on_both_sides() {
     seat.until(&json!(["begins", {"did": "talk"}, "ends", "begins", {"did": "talk"}])).await;
 }
 
+/// A laptop that lost its Wi-Fi: nobody is told, so both sides have to notice by themselves.
+#[tokio::test]
+async fn a_silent_link_ends_it_on_both_sides() {
+    let (host, wire) = behind_a_wire().await;
+    let (_device, sound, seat) = talking(&host).await;
+    wire.turn(Mood::Silent);
+    sound.say(json!("anyone?"));
+    let ends = async |side: &Spoken| {
+        within(SOON * 3, async {
+            while side.heard().last() != Some(&json!("ends")) {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+    };
+    tokio::join!(ends(&sound), ends(&seat));
+    assert_eq!(seat.heard(), [json!("begins"), json!({"did": "talk"}), json!("ends")]);
+}
+
 #[tokio::test]
 async fn going_to_another_home_ends_it() {
     let (host, other) = (TestHost::start(on_loopback(), None).await, TestHost::start(on_loopback(), None).await);
