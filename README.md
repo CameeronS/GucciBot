@@ -1,14 +1,15 @@
 # One home, two real apps and a server
 
-Two debug builds of the real Mac app beside each other, and a `guccibot-server` in a Linux VM, driven by
-`.agents/skills/verify-guccibot/scripts/walk-homes.mjs` on `feat/app-homes` at `b4490f9`: 62 of 62 checks passed. The bots
-are stand-ins, the codes were used or cancelled, and the relay ran on the same Mac.
+Two debug builds of the real Mac app beside each other, driven by
+`.agents/skills/verify-guccibot/scripts/walk-homes.mjs` on `feat/shared-home-mac` at `9a32c74`: 56 of 56 checks passed. 16 to
+20 are from the run before, on `feat/app-homes` at `b4490f9`, with a `guccibot-server` in a Linux VM. The bots are
+stand-ins, the codes were used or cancelled, and the relay ran on the same Mac.
 
 `story.mp4` shows a reply that grows in both windows at once.
 
 | | |
 | --- | --- |
-| 01 to 03 | The home shows a code, the laptop joined with a link, and its voice buttons are off |
+| 01 to 03 | The home shows a code, the laptop joined with a link, and is in a call that the home isn't in |
 | 04, 05 | The same reply while it grows, and at its end |
 | 06 | Each has another bot open, with a draft of its own |
 | 07, 08 | A question, and gone on both after the laptop answered it |
