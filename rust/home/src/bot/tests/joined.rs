@@ -65,9 +65,8 @@ impl guccibot_homes::Seat for Sitting {
         json!(self.seat.view())
     }
 
-    fn act(&self, act: Value) -> Outcome<()> {
-        self.seat.act(serde_json::from_value(act).map_err(|error| error.to_string())?);
-        Ok(())
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome<()>> {
+        guccibot_homes::Seat::act(&self.seat, act)
     }
 
     fn ask(&self, _: &str, _: Value) -> BoxFuture<'static, Outcome> {
@@ -90,7 +89,7 @@ impl guccibot_homes::Seat for Sitting {
         }));
         Some(Box::new(move |word: Value| {
             to_home.lock().unwrap().push((Way::ToHome, word.clone(), Instant::now()));
-            hears(word);
+            hears(word)
         }))
     }
 }
@@ -1262,7 +1261,7 @@ async fn words_that_come_all_at_once_count_as_if_they_had_not() {
     let said = Arc::<Mutex<Vec<Value>>>::default();
     let to_said = said.clone();
     let hears = seat.speech(Arc::new(move |word| to_said.lock().unwrap().push(word)));
-    let tell = |words: Value| words.as_array().unwrap().iter().for_each(|word| hears(word.clone()));
+    let tell = |words: Value| assert!(words.as_array().unwrap().iter().all(|word| hears(word.clone())));
     let sentences =
         || said.lock().unwrap().iter().filter_map(|word| Some(word["say"]["words"].as_str()?.into())).collect::<Vec<String>>();
     tell(json!([{"voice": null}, {"microphone": true}, {"ears": null}, {"ready": []}, {"began": {"take": 1, "to": "call"}}]));
@@ -1290,6 +1289,7 @@ async fn words_that_come_all_at_once_count_as_if_they_had_not() {
     tell(json!([spoken(count), {"aside": [1, "Yes."]}]));
     world.until("the answer", || sentences().len() > count).await;
     assert_eq!(sentences()[count..], ["Okay, deleting Zebra."]);
+    assert!(!hears(json!("a".repeat(crate::bot::MOST_UNHEARD))), "far more than anyone says");
 }
 
 /// The home and the device could be of different ages, and these are what they agree on.

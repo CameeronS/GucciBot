@@ -329,6 +329,25 @@ async fn a_side_that_doesnt_receive_holds_up_the_other() {
     check(&ours, &theirs).await;
 }
 
+/// Large ones count for more than small ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_so_many_bytes_wait_on_either_side() {
+    let home = home(on_loopback(), None).await;
+    let device = home.with_device().await;
+    let (ours, theirs) = meet(&home.home, &device.device).await;
+    let picture = |id: u64| Frame::Bytes { id, what: "picture".into(), data: vec![id as u8; 5_000_000] };
+    let mut sent = 0;
+    while tokio::time::timeout(Duration::from_secs(3), theirs.send(picture(sent))).await.is_ok() {
+        sent += 1;
+        assert!(sent < 10, "{sent} pictures of 5 MB wait");
+    }
+    assert!(sent > 3);
+    for id in 0..sent {
+        assert!(soon(ours.receive()).await == Some(picture(id)));
+    }
+    check(&ours, &theirs).await;
+}
+
 // MARK: Coming back
 
 #[tokio::test]

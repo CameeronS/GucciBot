@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use super::{
-    Bots, Change, Chat, Doing, Work,
+    Bots, Change, Chat, Doing, FarWord, Work,
     listening::{Call, Listener},
     phase::seen,
     senses::{NOTHING_HERE, Senses},
@@ -448,7 +448,7 @@ impl Here {
     }
 
     /// The device is on another computer, and hears and speaks there for as long as `words` can come.
-    pub fn hear_afar(&self, say: impl Fn(Value) + 'static, mut words: mpsc::UnboundedReceiver<Value>) {
+    pub fn hear_afar(&self, say: impl Fn(Value) + 'static, mut words: mpsc::UnboundedReceiver<FarWord>) {
         let glance = self.lose_speech();
         self.go_back_to(glance);
         let far = Rc::new(Far::new(say));
@@ -460,7 +460,7 @@ impl Here {
         }
         let this = self.clone();
         self.spawn(async move {
-            while let Some(word) = words.recv().await {
+            while let Some((word, _room)) = words.recv().await {
                 if !this.seat.has_speech(&far) {
                     return;
                 }

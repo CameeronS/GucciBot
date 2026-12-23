@@ -89,6 +89,11 @@ impl Bots {
         self.0.gate.send_replace(true);
     }
 
+    fn opened(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut gate = self.0.gate.subscribe();
+        async move { _ = gate.wait_for(|is_open| *is_open).await }
+    }
+
     pub fn done(&self) -> Vec<Value> {
         self.0.all.lock().unwrap().done.iter().map(|(_, what)| what.clone()).collect()
     }
@@ -185,15 +190,17 @@ impl Seat for Sitting {
         view
     }
 
-    fn act(&self, act: Value) -> Outcome<()> {
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome<()>> {
         self.note(act.clone());
         match act["do"].as_str().unwrap() {
             "type" => self.mine("draft", act["text"].clone()),
             "submit" => self.bots.show("said", act["text"].clone()),
-            "delete" => return Err("Max can’t be deleted now.".into()),
+            "delete" => return ready(Err("Max can’t be deleted now.".into())).boxed(),
+            // It takes until the test lets it.
+            "resumeQueue" => return self.bots.opened().map(Ok).boxed(),
             _ => {}
         }
-        Ok(())
+        ready(Ok(())).boxed()
     }
 
     fn ask(&self, what: &str, with: Value) -> BoxFuture<'static, Outcome> {
@@ -202,14 +209,7 @@ impl Seat for Sitting {
             "bot_notes" => ready(Ok(json!({"of": with["bot"], "notes": ["Likes tea"]}))).boxed(),
             "vault_names" => ready(Err("The secrets can’t be read.".into())).boxed(),
             // These two wait for the test: one only reads, and the other changes something.
-            "usage" | "save_secret" => {
-                let mut gate = self.bots.0.gate.subscribe();
-                async move {
-                    let _ = gate.wait_for(|is_open| *is_open).await;
-                    Ok(json!("done"))
-                }
-                .boxed()
-            }
+            "usage" | "save_secret" => self.bots.opened().map(|()| Ok(json!("done"))).boxed(),
             "round_skills" => async { panic!("this one is broken") }.boxed(),
             _ => ready(Ok(Value::Null)).boxed(),
         }
@@ -235,11 +235,18 @@ impl Seat for Sitting {
         }
         let spoken = all.talks.entry(self.device.clone()).or_default().clone();
         let ear = spoken.begin(say);
-        Some(Box::new(move |word| ear.hear(word)))
+        Some(Box::new(move |word| {
+            let fits = word != TOO_MANY_WORDS;
+            ear.hear(word);
+            fits
+        }))
     }
 }
 
 // MARK: Talking
+
+/// A seat has no room for this.
+pub const TOO_MANY_WORDS: &str = "too many words";
 
 /// One side of the talks that a device and its seat have. It remembers all that it heard, with "begins" and "ends" around
 /// each talk.

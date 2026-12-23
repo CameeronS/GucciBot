@@ -6,8 +6,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::fit;
+
 /// So many messages may wait for one that's still on its way.
 const MOST_EARLY: usize = 256;
+/// So many bytes too.
+const MOST_BYTES_EARLY: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Voice {
@@ -23,13 +27,15 @@ pub struct Count {
     pub talk: u64,
     said: u64,
     heard: u64,
-    /// These came before one that should be ahead of them.
-    early: BTreeMap<u64, Value>,
+    /// These came before one that should be ahead of them, each with its size.
+    early: BTreeMap<u64, (usize, Value)>,
+    /// There was no room for one.
+    has_lost: bool,
 }
 
 impl Count {
     pub fn new(talk: u64) -> Self {
-        Self { talk, said: 0, heard: 0, early: BTreeMap::new() }
+        Self { talk, said: 0, heard: 0, early: BTreeMap::new(), has_lost: false }
     }
 
     pub fn say(&mut self, with: Value) -> Voice {
@@ -39,16 +45,29 @@ impl Count {
 
     /// Returns what can be heard now, in its order.
     pub fn hear(&mut self, n: u64, with: Value) -> Vec<Value> {
-        if n >= self.heard && self.early.len() < MOST_EARLY {
-            self.early.insert(n, with);
-        }
         let mut ready = vec![];
-        while let Some(with) = self.early.remove(&self.heard) {
+        if n == self.heard {
+            self.heard += 1;
+            ready.push(with);
+        } else if n > self.heard {
+            self.keep(n, with);
+        }
+        while let Some((_, with)) = self.early.remove(&self.heard) {
             self.heard += 1;
             ready.push(with);
         }
         ready.retain(|with| !with.is_null());
         ready
+    }
+
+    fn keep(&mut self, n: u64, with: Value) {
+        let size = fit::size(&with);
+        let bytes: usize = self.early.values().map(|(size, _)| size).sum();
+        if self.early.len() < MOST_EARLY && bytes + size <= MOST_BYTES_EARLY {
+            self.early.insert(n, (size, with));
+        } else {
+            self.has_lost = true;
+        }
     }
 
     /// Whether the other side is there.
@@ -57,7 +76,7 @@ impl Count {
     }
 
     pub fn has_gap(&self) -> bool {
-        !self.early.is_empty()
+        self.has_lost || !self.early.is_empty()
     }
 }
 
@@ -100,6 +119,17 @@ mod tests {
         from.say(json!("lost"));
         let then = from.say(Value::Null);
         assert!(to.hear(then.n, then.with).is_empty() && to.has_gap());
+    }
+
+    #[test]
+    fn only_so_much_waits_for_a_lost_word() {
+        let mut to = Count::new(1);
+        for n in 1..4 {
+            assert!(to.hear(n, json!("a".repeat(400_000))).is_empty());
+        }
+        // The third had no room, and that shows also when the missing one comes after all.
+        assert_eq!(to.hear(0, json!("first")).len(), 3);
+        assert!(to.has_gap());
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn shorten(part: &mut Value, most: usize) {
 }
 
 /// How long it is as JSON, without making that.
-fn size(of: &Value) -> usize {
+pub fn size(of: &Value) -> usize {
     struct Count(usize);
 
     impl Write for Count {

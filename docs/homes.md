@@ -216,12 +216,23 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
 - **A frame can have 16 MB**, and a picture or file 15 MB. What's bigger fails at once with a sentence, also while the
   home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
   longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
+- **Only so much waits**, on both sides, however slow the link is or whatever the other side does:
+  - A device has up to 48 MB of acts, asks and files open. What doesn't fit any more fails at once with "That's too much at
+    once. Wait a moment and try again.". The home counts the same for itself, and does up to 64 things for a device at
+    once. An act counts until the bots have done it.
+  - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
+    place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
+  - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The
+    device connects again, and gets what it missed as after any lost connection.
+  - A device has up to 3 links at a time. The oldest ends when it opens another.
+  - Of the answers that may have to be given again, the home keeps the last 256, and up to 16 MB of them.
 
 #### When the connection breaks
 
 `run` is a random number for as long as the device's app runs, and it counts its acts, asks and files in one row from
-there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. After a
-restart it doesn't remember (`knows` is `false`).
+there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. When it
+doesn't have that answer any more, the device gets the sentence that says to look whether it worked. After a restart it
+doesn't remember (`knows` is `false`).
 
 | What | While the home is out of reach | Sent, but no answer came |
 | --- | --- | --- |
@@ -276,6 +287,7 @@ pub trait Talk {
     fn act(&self, act: Value) -> Outcome<()>;    // one of the acts above
 }
 /// What the engine's `Seat` has for it. `None` where the bots can't talk.
+/// What it returns takes the device's messages. When it doesn't take one, the talk is over.
 fn speech(&self, say: Say) -> Option<Hears>;
 ```
 
@@ -286,7 +298,7 @@ the home's arrives, the acts fail with a sentence.
 When the device moves to another link, messages can come on both for a while, so each side puts them back in order. After
 each `hello` in a talk both send an empty message, which shows a gap if there is one. A message is lost when an earlier
 one is missing and no older link is left that could bring it. Whoever finds that says `over`, and the device begins
-another talk. A talk also ends when the device loses its last link, goes to another home or restarts. When a talk ends,
+another talk. The home does the same when more than 4 MB of words wait for the bots, which nobody can say. A talk also ends when the device loses its last link, goes to another home or restarts. When a talk ends,
 so do the call, the recording and what's being said, on both sides. The device shows the last view without them until the
 home sends another. A link that breaks is noticed at once, and one that goes silent within 18 seconds.
 

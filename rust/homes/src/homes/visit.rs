@@ -20,7 +20,7 @@ use super::{
     state::{Fix, News, Standing},
 };
 use crate::{
-    carry::{Arrived, Line, WAITING, carry},
+    carry::{Arrived, Hearing, Line, MOST_OPEN, WAITING, carry},
     engine::{File, Outcome, Picture, Sound, Talk},
     patch, say,
     table::Gap,
@@ -60,6 +60,18 @@ impl What {
     /// Whether it may be done twice.
     fn is_safe(&self) -> bool {
         matches!(self, Self::Ask(_, _, true))
+    }
+
+    /// The bot whose draft is this from now on, whatever was in it.
+    fn drafts(&self) -> Option<&str> {
+        let Self::Act(act, _) = self else { return None };
+        let has_all = matches!(act["do"].as_str(), Some("type" | "submit")) && act["text"].is_string();
+        act["bot"].as_str().filter(|_| has_all)
+    }
+
+    /// Whether the user only typed.
+    fn is_edit(&self) -> bool {
+        matches!(self, Self::Act(act, _) if act["do"] == "type")
     }
 
     /// As it goes over the link with this `id`. It fails for what never can.
@@ -110,6 +122,8 @@ pub struct Visit {
 
 struct Request {
     frame: Packed,
+    /// For something the user typed, the bot whose draft it is.
+    edits: Option<String>,
     /// Whether it may be done twice.
     is_safe: bool,
     answer: oneshot::Sender<Outcome<Reply>>,
@@ -174,7 +188,11 @@ impl Visit {
                 order = orders.recv() => match order {
                     Some(Order::Sit { sits, latest }) => self.sit(sits, latest),
                     Some(Order::Do { what, answer }) => self.begin(what, answer),
-                    Some(Order::Talk { act, answer }) => _ = answer.send(self.act_aloud(act)),
+                    Some(Order::Talk { act, answer }) => {
+                        // What they say can go after what they typed.
+                        self.send_waiting(true);
+                        let _ = answer.send(self.act_aloud(act));
+                    }
                     None => return,
                 },
                 Some((talk, word)) = said.recv() => self.say_aloud(talk, word),
@@ -224,7 +242,7 @@ impl Visit {
     // MARK: The link
 
     fn greet(&mut self, link: Link, number: u64, to_us: &mpsc::Sender<Arrived>) {
-        let before = self.line.replace(carry(link, number, to_us.clone()));
+        let before = self.line.replace(carry(link, number, Hearing::Always, to_us.clone()));
         self.older.extend(before.map(|line| line.number));
         self.say_hello();
         // So the home notices on this line when something was lost on the one before.
@@ -272,7 +290,10 @@ impl Visit {
             return self.refuse_version(version);
         }
         match serde_json::from_value(word) {
-            Ok(FromHome::Answer(answer)) => self.finish(answer.id, answer.outcome().map(Reply::Json)),
+            Ok(FromHome::Answer(answer)) => {
+                self.finish(answer.id, answer.outcome().map(Reply::Json));
+                self.send_waiting(false);
+            }
             Ok(FromHome::Voice(voice)) => self.hear_voice(voice, say),
             Ok(FromHome::Over(talk)) => {
                 if self.talk.take_if(|(count, _)| count.talk == talk).is_some() {
@@ -303,14 +324,11 @@ impl Visit {
     }
 
     fn enter(&mut self, welcome: &Welcome, say: &Said) {
-        let Some(line) = &self.line else { return };
-        let number = line.number;
         (self.is_welcome, self.refused) = (true, None);
         if !welcome.knows {
             self.doubt_what_was_sent();
         }
-        let waiting: Vec<u64> = self.open.iter().filter(|(_, request)| request.sent != Some(number)).map(|(id, _)| *id).collect();
-        waiting.into_iter().for_each(|id| self.send(id));
+        self.send_waiting(true);
         // These come last, as the home takes the numbers in their order.
         self.latest.clone().into_iter().for_each(|act| self.send_latest(act));
         if self.hello.sits {
@@ -369,6 +387,7 @@ impl Visit {
         if self.hello.sits == sits {
             return;
         }
+        self.send_waiting(true);
         self.hello.sits = sits;
         (self.view, self.talk) = (None, None);
         // Going there takes until its view is here. Leaving takes nothing, as the link stays.
@@ -442,12 +461,15 @@ impl Visit {
             self.latest.retain(|before| before["do"] != act["do"]);
             self.latest.push(act.clone());
             if self.is_welcome {
+                self.send_waiting(true);
                 self.send_latest(act.clone());
             }
             let _ = answer.send(Ok(Reply::Json(Value::Null)));
             return;
         }
         let (id, is_safe) = (self.last + 1, what.is_safe());
+        let drafts = what.drafts().map(String::from);
+        let edits = drafts.clone().filter(|_| what.is_edit());
         let frame = match what.pack(id) {
             Ok(frame) => frame,
             Err(why) => {
@@ -455,12 +477,38 @@ impl Visit {
                 return;
             }
         };
+        let older = drafts.and_then(|bot| self.unsent_edit(&bot));
+        let is_open = |(id, _): &(&u64, &Request)| Some(**id) != older;
+        let open: usize = self.open.iter().filter(is_open).map(|(_, request)| request.frame.size()).sum();
+        if open + frame.size() > MOST_OPEN {
+            let _ = answer.send(Err(say::TOO_MUCH.into()));
+            return;
+        }
+        if let Some(older) = older {
+            self.finish(older, Ok(Reply::Json(Value::Null)));
+        }
         self.last = id;
         let until = (!self.is_welcome).then(|| Instant::now() + PATIENCE);
-        self.open.insert(id, Request { frame, is_safe, answer, sent: None, until });
-        if self.is_welcome {
-            self.send(id);
-        }
+        self.open.insert(id, Request { frame, edits, is_safe, answer, sent: None, until });
+        self.send_waiting(false);
+    }
+
+    /// What the user typed for this bot last, if it's still here and nothing came after it. A newer draft takes its place.
+    fn unsent_edit(&self, bot: &str) -> Option<u64> {
+        let (id, last) = self.open.last_key_value()?;
+        (last.sent.is_none() && last.edits.as_deref() == Some(bot)).then_some(*id)
+    }
+
+    /// Sends what isn't on this line yet, in its order. While the home has yet to answer an edit, the last one stays here
+    /// for a newer one to take its place, or on a slow link they'd pile up. Not when something else is about to follow it.
+    fn send_waiting(&mut self, is_followed: bool) {
+        let Some(line) = self.line.as_ref().filter(|_| self.is_welcome) else { return };
+        let number = line.number;
+        let is_typing = !is_followed && self.open.values().filter(|request| request.edits.is_some()).count() > 1;
+        let last = self.open.last_key_value().filter(|(_, last)| is_typing && last.edits.is_some()).map(|(id, _)| *id);
+        let waits = |(id, request): &(&u64, &Request)| request.sent != Some(number) && Some(**id) != last;
+        let waiting: Vec<u64> = self.open.iter().filter(waits).map(|(id, _)| *id).collect();
+        waiting.into_iter().for_each(|id| self.send(id));
     }
 
     fn why_not(&self, what: &What) -> Option<String> {

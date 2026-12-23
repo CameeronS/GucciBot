@@ -10,7 +10,7 @@ use guccibot_link::{Frame, Link, Packed, PublicKey};
 use log::{debug, warn};
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
     task::JoinSet,
     time::{Instant, sleep_until},
 };
@@ -20,7 +20,7 @@ use super::{
     ledger::{Entry, Ledger},
 };
 use crate::{
-    carry::{Arrived, Line, WAITING, carry},
+    carry::{Arrived, Hearing, Line, MOST_OPEN, WAITING, carry},
     engine::{Change, File, Hears, Outcome, Seat, Tell},
     fit, patch, say,
     table::{Asking, Way, way},
@@ -32,8 +32,10 @@ use crate::{
 const FRAME: Duration = Duration::from_millis(33);
 /// So many views may be on their way. A slow device then gets the newest one rather than all of them.
 const MOST_VIEWS: u64 = 4;
-/// So many asks of one device may be going on.
+/// So many things that one device asked for may be going on. There's a limit for their bytes too.
 const MOST_RUNNING: usize = 64;
+/// So many lines of one device may be open. One is usual, and a second while it moves to another.
+const MOST_LINES: usize = 3;
 
 /// Serves a device for as long as `links` brings its links.
 pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<Link>) -> impl Future<Output = ()> {
@@ -56,6 +58,8 @@ pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<L
         shown: None,
         ledger: Ledger::new(0),
         running: JoinSet::new(),
+        open: 0,
+        steps: Arc::new(Semaphore::new(1)),
     };
     guest.run(links, arrived, happened, said)
 }
@@ -81,6 +85,9 @@ struct Guest {
     about: watch::Receiver<AtHome>,
     ledger: Ledger,
     running: JoinSet<Finished>,
+    /// How many bytes the running ones were asked with.
+    open: usize,
+    steps: Arc<Semaphore>,
 }
 
 /// The view that the device got last on this line.
@@ -94,9 +101,27 @@ struct Sent {
 
 struct Finished {
     run: u64,
-    /// Whether it's in the ledger.
-    is_kept: bool,
+    ask: Asked,
     answer: Answer,
+    /// Until the answer is on its way.
+    _step: Option<OwnedSemaphorePermit>,
+}
+
+/// Something that the device wants done.
+struct Asked {
+    id: u64,
+    /// How many bytes it takes until it's done.
+    size: usize,
+    kind: Kind,
+}
+
+#[derive(PartialEq, Eq)]
+enum Kind {
+    Reads,
+    /// It's in the ledger, and done once.
+    Changes,
+    /// A step of a move. Its answer can be as big as a frame, so there's only one at a time.
+    Step,
 }
 
 impl Guest {
@@ -107,15 +132,21 @@ impl Guest {
         let mut count = 0;
         let has_changed = self.has_changed.clone();
         loop {
-            let view_at = self.next_view_at();
+            // The views and answers wait while the device takes too little. Its line isn't heard until then either.
+            let until_free = self.line().and_then(Line::until_free);
+            let is_free = until_free.is_none();
+            let view_at = self.next_view_at().filter(|_| is_free);
             tokio::select! {
                 link = links.recv() => match link {
                     Some(link) => {
                         count += 1;
-                        self.lines.push(carry(link, count, self.to_us.clone()));
+                        self.lines.push(carry(link, count, Hearing::WhenFree, self.to_us.clone()));
+                        let older = self.lines.len().saturating_sub(MOST_LINES);
+                        self.lines[..older].iter().for_each(Line::hang_up);
                     }
                     None => return,
                 },
+                () = async { until_free.unwrap().await }, if !is_free => {}
                 Some((number, frame)) = arrived.recv() => match frame {
                     Some(Frame::Json(word)) => self.hear(number, word),
                     Some(Frame::Bytes { id, what, data }) => self.take(id, &what, data),
@@ -125,7 +156,7 @@ impl Guest {
                 Some(change) = happened.recv() => self.pass_on(change),
                 Some((talk, word)) = said.recv() => self.say_aloud(talk, word),
                 Ok(()) = self.about.changed() => self.tell_about(),
-                Some(finished) = self.running.join_next() => if let Ok(finished) = finished { self.finish(finished) },
+                Some(finished) = self.running.join_next(), if is_free => if let Ok(finished) = finished { self.finish(finished) },
                 () = async { sleep_until(view_at.unwrap()).await }, if view_at.is_some() => self.show(),
             }
         }
@@ -251,8 +282,8 @@ impl Guest {
             // The first one says that the bots listen.
             self.say_aloud(talk, Value::Null);
         }
-        if let Some((count, hears)) = &mut self.talk {
-            count.hear(n, with).into_iter().for_each(hears);
+        if self.talk.take_if(|(count, hears)| !count.hear(n, with).into_iter().all(hears)).is_some() {
+            return self.say(&FromHome::Over(talk));
         }
         self.check_talk();
     }
@@ -329,15 +360,16 @@ impl Guest {
     fn act(&mut self, id: u64, act: Value) {
         let name = act["do"].as_str().unwrap_or_default().to_string();
         match way(&name, &act) {
-            Some(Way::Act(_)) => self.change(id, |guest| {
+            Some(Way::Act(_)) => self.change(id, fit::size(&act), |guest| {
                 let Some(seat) = &guest.seat else { return ready(Err(say::NOT_SITTING.into())).boxed() };
-                ready(seat.act(act).map(|()| Value::Null)).boxed()
+                seat.act(act).map(|done| done.map(|()| Value::Null)).boxed()
             }),
             other => self.refuse_way(id, &name, other),
         }
     }
 
     fn ask(&mut self, id: u64, what: &str, with: Value) {
+        let size = fit::size(&with);
         match way(what, &with) {
             Some(Way::Ask(asking)) => {
                 let begin = |guest: &Self| match &guest.seat {
@@ -345,8 +377,8 @@ impl Guest {
                     None => ready(Err(say::NOT_SITTING.into())).boxed(),
                 };
                 match asking {
-                    Asking::Changes => self.change(id, begin),
-                    Asking::Reads => self.start(id, false, begin),
+                    Asking::Changes => self.change(id, size, begin),
+                    Asking::Reads => self.start(Asked { id, size, kind: Kind::Reads }, begin),
                 }
             }
             Some(Way::Host) => {
@@ -354,7 +386,7 @@ impl Guest {
                 // Its answers are too big to remember, and it can be done twice.
                 let is_step = what == "move_step";
                 let begin = move |_: &Self| async move { host.command(&what, with).await }.boxed();
-                if is_step { self.start(id, false, begin) } else { self.change(id, begin) }
+                if is_step { self.start(Asked { id, size, kind: Kind::Step }, begin) } else { self.change(id, size, begin) }
             }
             Some(Way::Bytes) => self.give(id, what, &with),
             other => self.refuse_way(id, what, other),
@@ -373,7 +405,7 @@ impl Guest {
     fn take(&mut self, id: u64, given: &str, data: Vec<u8>) {
         let Ok(Given { what, name, with }) = serde_json::from_str(given) else { return self.refuse(id, say::NOT_KNOWN) };
         match way(&what, &with) {
-            Some(Way::File) => self.change(id, |guest| match &guest.seat {
+            Some(Way::File) => self.change(id, data.len(), |guest| match &guest.seat {
                 Some(seat) => seat.take(&what, with, File::new(&name, data)),
                 None => ready(Err(say::NOT_SITTING.into())).boxed(),
             }),
@@ -382,40 +414,48 @@ impl Guest {
     }
 
     /// Does what may only be done once.
-    fn change(&mut self, id: u64, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
+    fn change(&mut self, id: u64, size: usize, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
         match self.ledger.begin(id) {
-            Entry::New => self.start(id, true, begin),
+            Entry::New => self.start(Asked { id, size, kind: Kind::Changes }, begin),
             Entry::Running => {}
             Entry::Done(answer) => self.answer(answer),
         }
     }
 
-    fn start(&mut self, id: u64, is_kept: bool, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
-        let run = self.ledger.run;
+    fn start(&mut self, ask: Asked, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
+        let (id, run) = (ask.id, self.ledger.run);
+        let fits = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
+        self.open += ask.size;
         // It begins here, so that one thing begins after the other.
-        let work = if self.running.len() < MOST_RUNNING { begin(self) } else { ready(Err(say::TOO_MUCH.into())).boxed() };
-        let finished = move |outcome: Result<Outcome, _>| {
-            let outcome = outcome.unwrap_or_else(|_| {
+        let work = if fits { begin(self) } else { ready(Err(say::TOO_MUCH.into())).boxed() };
+        let steps = (ask.kind == Kind::Step).then(|| self.steps.clone());
+        let mut work = async move {
+            let step = match steps {
+                Some(steps) => steps.acquire_owned().await.ok(),
+                None => None,
+            };
+            let outcome = AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|_| {
                 warn!("The engine failed at something that a device asked for");
                 Err(say::FAILED.into())
             });
-            Finished { run, is_kept, answer: Answer::new(id, outcome) }
-        };
-        let mut work = AssertUnwindSafe(work).catch_unwind().map(finished).boxed();
+            Finished { run, ask, answer: Answer::new(id, outcome), _step: step }
+        }
+        .boxed();
         match work.as_mut().now_or_never() {
             Some(finished) => self.finish(finished),
             None => _ = self.running.spawn(work),
         }
     }
 
-    fn finish(&mut self, Finished { run, is_kept, answer }: Finished) {
+    fn finish(&mut self, Finished { run, ask, answer, .. }: Finished) {
+        self.open -= ask.size;
         // The device started anew meanwhile, and its numbers mean something else now.
         if run != self.ledger.run {
             return;
         }
-        let (id, answer) = (answer.id, answer.pack());
-        if is_kept {
-            self.ledger.finish(id, answer.clone());
+        let answer = answer.pack();
+        if ask.kind == Kind::Changes {
+            self.ledger.finish(ask.id, answer.clone());
         }
         self.answer(answer);
     }

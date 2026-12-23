@@ -82,7 +82,7 @@ use guccibot_homes::{Hears, Say};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::{AbortHandle, LocalSet, spawn_local},
     time::sleep,
 };
@@ -118,6 +118,8 @@ const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect aga
 
 /// The shortest time between two views. The last change always gets there.
 const FRAME: Duration = Duration::from_millis(33);
+/// So many bytes of a [`FarWord`] may wait for the bots. They're only words, so that's far more than anyone says.
+const MOST_UNHEARD: usize = 4 * 1024 * 1024;
 
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
@@ -192,6 +194,8 @@ pub struct Status {
 
 /// Something to do on the bots' own thread.
 type Job = Box<dyn FnOnce(&Rc<Bots>) + Send>;
+/// What a device on another computer says while the user talks, with its share of [`MOST_UNHEARD`].
+type FarWord = (Value, OwnedSemaphorePermit);
 
 /// What any thread may look at.
 struct Pictures {
@@ -453,6 +457,16 @@ impl Seat {
         self.run(move |here| here.act(act));
     }
 
+    /// The same, and says when it's done.
+    pub(crate) fn act_and_tell(&self, act: Act) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, is_done) = oneshot::channel();
+        self.run(move |here| {
+            here.act(act);
+            _ = done.send(());
+        });
+        async { is_done.await.map_err(|_| "GucciBot is quitting.".into()) }
+    }
+
     /// The user goes to the bots of another home, or comes back. While they're away this seat keeps no microphone ready.
     pub fn go_elsewhere(&self, is_elsewhere: bool) {
         self.run(move |here| {
@@ -463,13 +477,17 @@ impl Seat {
 
     /// For a device on another computer, which hears and speaks by itself with a [`JoinedSound`]. `say` is for what the seat
     /// wants from that, and what this returns takes what it tells. Dropping it ends the call and whatever is being recorded
-    /// or said. Another one takes the place of the last.
+    /// or said. Another one takes the place of the last. It takes no more than [`MOST_UNHEARD`] ahead of the seat.
     ///
     /// [`JoinedSound`]: crate::JoinedSound
     pub fn speech(&self, say: Say) -> Hears {
         let (to_seat, words) = mpsc::unbounded_channel();
         self.run(move |here| here.hear_afar(move |word| say(word), words));
-        Box::new(move |word| _ = to_seat.send(word))
+        let room = Arc::new(Semaphore::new(MOST_UNHEARD));
+        Box::new(move |word| {
+            let size = u32::try_from(size_of::<Value>() + word.to_string().len()).unwrap_or(u32::MAX);
+            room.clone().try_acquire_many_owned(size).is_ok_and(|room| to_seat.send((word, room)).is_ok())
+        })
     }
 
     /// Puts these in the draft. Whether or not anyone waits for that.

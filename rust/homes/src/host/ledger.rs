@@ -2,12 +2,14 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use guccibot_link::Packed;
+use guccibot_link::{MOST_IN_A_FRAME, Packed};
 
 use crate::{say, words::Answer};
 
 /// Answers that may not have arrived. A device has far fewer things open at once.
 const MOST_KEPT: usize = 256;
+/// The same in bytes. The last one is always kept.
+const MOST_BYTES_KEPT: usize = MOST_IN_A_FRAME;
 
 /// A device counts what it sends, and sends in that order. Whatever has a number up to `last` was here before.
 pub struct Ledger {
@@ -46,7 +48,8 @@ impl Ledger {
     pub fn finish(&mut self, id: u64, answer: Packed) {
         self.running.remove(&id);
         self.done.push_back((id, answer));
-        if self.done.len() > MOST_KEPT {
+        let bytes = |done: &VecDeque<(u64, Packed)>| done.iter().map(|(_, answer)| answer.size()).sum::<usize>();
+        while self.done.len() > MOST_KEPT || self.done.len() > 1 && bytes(&self.done) > MOST_BYTES_KEPT {
             self.done.pop_front();
         }
     }
@@ -80,5 +83,10 @@ mod tests {
             ledger.finish(id, Answer::new(id, Ok(json!(null))).pack());
         }
         assert_eq!((ledger.done.len(), ledger.running.len()), (MOST_KEPT, 0));
+        for id in 1000..1005 {
+            ledger.begin(id);
+            ledger.finish(id, Answer::new(id, Ok(json!("a".repeat(5_000_000)))).pack());
+        }
+        assert_eq!(ledger.done.len(), 3);
     }
 }

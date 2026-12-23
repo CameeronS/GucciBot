@@ -20,8 +20,9 @@ pub type Tell = Arc<dyn Fn(Change) + Send + Sync>;
 /// Says something to the other side while the user talks with the bots. It may be called from any thread, and never waits.
 pub type Say = Arc<dyn Fn(Value) + Send + Sync>;
 
-/// Takes what the other side says, in the order it was said. No more comes once this is dropped.
-pub type Hears = Box<dyn Fn(Value) + Send + Sync>;
+/// Takes what the other side says, in the order it was said, and returns whether it did. It never waits. The talk is over
+/// when it doesn't take something, as nothing may be missing. No more comes once this is dropped.
+pub type Hears = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
 /// The bots, wherever they run.
 pub trait Engine: Send + Sync + 'static {
@@ -43,8 +44,9 @@ pub trait Engine: Send + Sync + 'static {
 pub trait Seat: Send + Sync {
     /// What the page shows, as it reads it.
     fn view(&self) -> Value;
-    /// Such as `{"do": "resumeQueue", "bot": "…"}`. It fails for what isn't an act.
-    fn act(&self, act: Value) -> Outcome<()>;
+    /// Such as `{"do": "resumeQueue", "bot": "…"}`. It fails for what isn't an act. It's begun when this returns, and done
+    /// with the future, so the host knows how much a device still has waiting here.
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome<()>>;
     /// Answers a command by its name, with the arguments the page gave, such as `bot_notes` with `{"bot": "…"}`.
     fn ask(&self, what: &str, with: Value) -> BoxFuture<'static, Outcome>;
     /// A picture in a message or a draft by its id (`image`), or a bot's own icon (`icon`).

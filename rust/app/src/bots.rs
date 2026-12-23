@@ -572,7 +572,7 @@ impl Bots {
         if self.home.is_none() {
             return ready(serde_json::from_value(act).map(|act| self.act_in_demo(act)).map_err(|it| it.to_string())).boxed();
         }
-        let here = |act| ready(guccibot_homes::Seat::act(&self.seat, act).map(|()| Value::Null)).boxed();
+        let here = |act| guccibot_homes::Seat::act(&self.seat, act).map(|done| done.map(|()| Value::Null)).boxed();
         if self.are_here() {
             return here(act);
         }
