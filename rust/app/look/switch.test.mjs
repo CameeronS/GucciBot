@@ -1908,10 +1908,29 @@ test("a message that waited for its home isn't sent without its pictures", { ski
 });
 
 test("a message that waited goes out with its pictures when the home still has them", { skip }, async () => {
-  const it = await visit([draft({ images: [cat, dog] }), { standing: away }, { write: "Which breed is it?" }, "Send Message", "Remove dog.png", draft({ images: [cat] }), there, pause, { read: "back" }],
-    { page: null, homes: "elsewhere" });
+  const it = await visit([draft({ images: [cat, dog] }), { standing: away }, { write: "Which breed is it?" }, "Send Message", there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
   assert.doesNotMatch(it.back.text, /any more/);
-  assert.deepEqual(acts(it), [["removeImage", { id: "dog" }], sent("Which breed is it?")]);
+  assert.deepEqual(acts(it), [sent("Which breed is it?")]);
+});
+
+test("a message that waits never goes out with a picture that the user took out", { skip }, async () => {
+  const why = "Can’t reach Cameron’s MacBook now, so nothing was changed. Try again when it’s back.", words = "Which breed is it?";
+  const held = [draft({ images: [cat, dog] }), { standing: away }, { write: words }, "Send Message"], submits = (it) => acts(it).filter(([name]) => name === "submit");
+  // The picture is still at the home when that fails.
+  const fails = await visit([...held, { breaks: why }, "Remove dog.png", pause, { read: "failed" }, { breaks: null }, there, pause, { read: "back" }, "Send Message"], { page: null, homes: "elsewhere" });
+  assert.ok(fails.failed.text.includes(why));
+  assert.doesNotMatch(fails.failed.text, /Sends when/);
+  assert.equal(fails.back.fields.Message, words);
+  assert.deepEqual(submits(fails), [sent(words)], "only once they press Send again");
+  const works = await visit([...held, "Remove dog.png", draft({ images: [cat] }), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.doesNotMatch(works.back.text, /any more/);
+  assert.deepEqual(submits(works), []);
+});
+
+test("a picture that came while an edit had no answer is one of the message's too", { skip }, async () => {
+  const it = await visit([{ hangs: "type" }, { write: "Which breed is it?" }, draft({ images: [cat] }), { standing: away }, "Send Message", draft({}), there, pause, { read: "back" }], { page: null, homes: "elsewhere" });
+  assert.ok(it.back.text.includes(lost), it.back.text);
+  assert.deepEqual(acts(it).filter(([name]) => name === "submit"), []);
 });
 
 test("a draft keeps its words when its home starts again, and says that the pictures are gone", { skip }, async () => {

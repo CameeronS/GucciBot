@@ -114,6 +114,10 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
       type(mine.text);
     }
   }, [isBack]);
+  // One can come while the home hasn't answered an edit yet.
+  useEffect(() => {
+    if (!away && !isHeld && kept()) kept().images = draft.images.map(({ id }) => id);
+  }, [draft.images]);
 
   useLayoutEffect(() => {
     grow(field.current, most);
@@ -162,9 +166,15 @@ export function Composer({ view, bot, whose, away, canAttach, open, settings, on
     field.current.focus({ preventScroll: true });
   };
 
-  const removeImage = (id) => {
+  // Its home has the picture until it says otherwise, so what waits only goes out once they press Send again.
+  const removeImage = async (id) => {
+    const stay = () => {
+      if (kept()) kept().isHeld = false;
+      setHeld(false);
+    };
     if (kept()) kept().images = kept().images.filter((it) => it !== id);
-    act("removeImage", { id });
+    stay();
+    if (!await act("removeImage", { id })) stay();
   };
 
   return html`<div class="composer">

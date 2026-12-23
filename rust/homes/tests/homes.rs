@@ -559,6 +559,17 @@ async fn there_is_always_room_to_say_whether_the_user_looks() {
     eventually(|| other.bots.done().last() == Some(&look(true))).await;
 }
 
+/// Also while the bots take their time.
+#[tokio::test]
+async fn looking_takes_no_room_from_anything_else() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    for _ in 0..65 {
+        assert_eq!(soon(device.act(json!({"do": "look", "isSlow": true}))).await, Ok(Value::Null));
+    }
+    assert_eq!(device.act(json!({"do": "type", "text": "Hello"})).await, Ok(Value::Null));
+}
+
 /// Such as one with another version, which it goes on with after an update.
 #[tokio::test]
 async fn whether_the_user_looks_never_fails() {

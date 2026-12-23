@@ -204,6 +204,7 @@ impl Seat for Sitting {
             "delete" => return ready(Err("Max can’t be deleted now.".into())).boxed(),
             // It takes until the test lets it.
             "resumeQueue" => return self.bots.opened().map(Ok).boxed(),
+            "look" if act["isSlow"] == true => return self.bots.opened().map(Ok).boxed(),
             _ => {}
         }
         ready(Ok(())).boxed()

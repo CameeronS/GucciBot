@@ -360,8 +360,8 @@ impl Guest {
         let name = act["do"].as_str().unwrap_or_default().to_string();
         match way(&name, &act) {
             Some(Way::Act(gap)) => {
-                let kind = if gap == Gap::Latest { Kind::Latest } else { Kind::Changes };
-                self.change(Asked { id, size: fit::size(&act), kind }, |guest| {
+                let (size, kind) = if gap == Gap::Latest { (0, Kind::Latest) } else { (fit::size(&act), Kind::Changes) };
+                self.change(Asked { id, size, kind }, |guest| {
                     let Some(seat) = &guest.seat else { return ready(Err(say::NOT_SITTING.into())).boxed() };
                     seat.act(act).map(|done| done.map(|()| Value::Null)).boxed()
                 })
@@ -424,8 +424,12 @@ impl Guest {
 
     fn start(&mut self, ask: Asked, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
         let (id, ledger) = (ask.id, self.ledger.id);
-        let has_room = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
-        let fits = has_room || ask.kind == Kind::Latest;
+        if ask.kind == Kind::Latest {
+            // It's begun when this returns. Nobody waits until it's done, so it takes no room and never fails.
+            drop(begin(self));
+            return self.finish(Finished { ledger, ask, answer: Answer::new(id, Ok(Value::Null)) });
+        }
+        let fits = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
         self.open += ask.size;
         // It begins here, so that one thing begins after the other.
         let work = if fits { begin(self) } else { ready(Err(say::TOO_MUCH.into())).boxed() };

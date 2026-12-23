@@ -272,7 +272,8 @@ of this can happen.
 Nothing is lost silently, as each has an answer or a problem. Messages that wait longer than 10 seconds are the page's to
 keep: it sends them once it's `connected`. Their pictures are only at the home, and gone when it started again. The page then
 sends nothing, keeps the words in the field, also those of a message that wasn't waiting, and says that the pictures have to be
-attached again.
+attached again. When the user takes a picture out of a message that waits, it waits no longer: the home still has
+the picture until it says otherwise, so they press Send again.
 
 #### What a joined device can't do
 
