@@ -11,32 +11,40 @@ import { Mirror, useTags } from "./tags.js";
 /** Six lines. */
 const most = 132;
 
-/** `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
-export function Composer({ view, bot, away, canAttach, open, settings, onConnect }) {
-  const { draft, contact } = view, field = useRef();
-  const [text, setText] = useState(draft.text), [isDropping, setDropping] = useState(false);
+/** What the user wrote that its home doesn't have yet, by whose chat it is: a home and a bot. So it outlives a look at other
+ * bots, and never goes to them. It `isOnItsWay` until the home answers, and `isHeld` if it's sent as soon as that can be. */
+const unsent = new Map();
+
+/** `whose` says which bot of which home this is for. `away` is the home that can't be reached now. What's written then stays here, and what's sent waits until it's back. */
+export function Composer({ view, bot, whose, away, canAttach, open, settings, onConnect }) {
+  const { draft, contact } = view, field = useRef(), kept = () => unsent.get(whose);
+  const [text, setText] = useState(kept()?.text ?? draft.text), [isDropping, setDropping] = useState(false);
   const needsConnection = draft.images.length > 0 && !view.isConnected && (!isDirect(view) || contact);
   const isRemote = draft.images.length > 0 && contact?.thread.environment != null;
-  const [isHeld, hold] = useState(false), asked = useRef(), place = usePlace(), typed = useRef(false);
+  const [isHeld, setHeld] = useState(!!kept()?.isHeld), place = usePlace();
   const isEmpty = !draft.images.length && !text.trim();
   const isDictating = draft.dictation != null;
   const canDictateSoon = ["opening", "loading"].includes(view.phase.is) && view.hasMicrophone && !view.isHandsFree;
   const busy = view.phase.is === "thinking" || view.phase.is === "speaking";
   const canSend = !isEmpty && !draft.isSending && !draft.isImporting && !isDictating && !isHeld && view.canSubmit && !needsConnection && !isRemote;
-  /** What was typed and didn't get there goes along first, or something older would be sent. */
-  const after = async (what, more) => {
-    if (typed.current) {
-      typed.current = false;
-      if (!await act("type", { bot: bot.id, text })) return typed.current = true;
-    }
-    act(what, { bot: bot.id, ...more });
+  const hold = (isHeld) => {
+    unsent.set(whose, { text, isHeld, asked: view.asked });
+    setHeld(isHeld);
   };
-  // What the bot asked them by then goes along, so that their words can't answer something else that it asks meanwhile.
-  const send = () => {
-    asked.current = view.asked;
-    return away ? hold(true) : after("submit", { asked: view.asked });
+  /** Gives the home what's in the field. What doesn't get there stays for later. */
+  const give = async (how, what, text, more) => {
+    const edit = { text, isOnItsWay: true };
+    unsent.set(whose, edit);
+    const isThere = await how(what, { bot: bot.id, text, ...more });
+    edit.isOnItsWay = false;
+    if (isThere && kept() === edit) unsent.delete(whose);
   };
-  const steer = (id) => after("steer", { id, asked: view.asked });
+  // It's still in the field when that fails, so there's nothing to tell yet.
+  const type = (text) => give((...what) => tryAct(...what).then(() => true, () => false), "type", text);
+  /** The message goes along, so nothing older is sent in its place. So does what the bot asked them by then, or their words
+   * could answer something else that it asks meanwhile. With a `turn` the bot hears it in the middle of that. */
+  const submit = (turn = null, asked = view.asked) => give(act, "submit", text, { revision: draft.revision, turn, asked });
+  const send = () => away ? hold(true) : submit();
   const canSteer = (images, words = text) => view.canSteer && !words.trimStart().startsWith("/notion ") && (!images.length || isDirect(view));
   const queueHelp = canSteer(draft.images) ? `Queue (Enter) · Send now (${isMac ? "⌘" : "Ctrl+"}Enter)` : "Queue Message (Return)";
   const showsSend = !isEmpty || (!busy && (view.onlyShows || draft.isSending || draft.queued.length > 0));
@@ -61,7 +69,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     const { revision, wasDictating } = taken.current, input = field.current;
     taken.current = { revision: draft.revision, wasDictating: isDictating };
     const isNew = revision !== draft.revision;
-    if (isNew && !typed.current) {
+    if (isNew && (!kept() || kept().isOnItsWay)) {
       setText(draft.text);
       skills.close();
     }
@@ -74,18 +82,13 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     if (draft.text !== text) document.execCommand("insertText", false, draft.text.slice(text.length));
   }, [draft.revision, isDictating]);
 
-  const type = (text) => {
-    typed.current = false;
-    // It's still in the field, so there's nothing to tell yet.
-    tryAct("type", { bot: bot.id, text }).catch(() => { typed.current = true; });
-  };
   // Its home is back. One that just started takes a moment before it can have a message.
   const isBack = !away && (!isHeld || view.canSubmit);
   useEffect(() => {
     if (!isBack) return;
-    if (isHeld) after("submit", { asked: asked.current });
-    else if (typed.current) type(text);
-    hold(false);
+    if (isHeld) submit(null, kept()?.asked);
+    else if (kept() && !kept().isOnItsWay) type(kept().text);
+    setHeld(false);
   }, [isBack]);
 
   useLayoutEffect(() => {
@@ -110,7 +113,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     setText(event.target.value);
     tags.onInput(event);
     skills.onInput(event);
-    if (away) typed.current = true;
+    if (away) unsent.set(whose, { text: event.target.value });
     else type(event.target.value);
   };
   const press = (event) => {
@@ -119,7 +122,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (!canSend) return;
-    if (!away && (event.metaKey || event.ctrlKey) && canSteer(draft.images)) steer(null);
+    if (!away && (event.metaKey || event.ctrlKey) && canSteer(draft.images)) submit(view.turn);
     else send();
   };
   const paste = (event) => {
@@ -145,7 +148,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
       ${draft.queued.map(({ id, text, images, contact }) => html`<div key=${id}>
         <span title=${text}>${contact && html`<strong>${contact.name} · </strong>`}${images.length > 0 && html`<${Icon} name="clip" size=${12} /> ${images.length} `}${text}</span>
         ${draft.steering === id ? html`<${Spinner} size=${24} label="Sending message" />`
-          : html`${canSteer(images, text) && html`<button class="words" onClick=${() => steer(id)}>Send now</button>`}
+          : html`${canSteer(images, text) && html`<button class="words" onClick=${() => act("steer", { bot: bot.id, id, turn: view.turn })}>Send now</button>`}
             <button aria-label="Edit" disabled=${!isEmpty || draft.isImporting || draft.isSending || isDictating}
               title=${!isEmpty ? "Clear the draft to edit this message" : "Move to draft"}
               onClick=${() => { act("editQueued", { id }); field.current.focus(); }}><${Icon} name="edit" size=${11} /></button>
@@ -174,7 +177,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
           view=${view} bot=${bot} field=${field} text=${text} />`}
         <i />
         ${view.isDictating ? html`${view.phase.is === "dictating" && html`<${SoundLevel} bot=${bot} />`}<${DictationControls} view=${view} />`
-          : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop")} />`
+          : html`${busy ? html`<${Round} icon="stop" kind=${showsSend ? "stop" : "prominent"} label="Stop" help="Stop reply" onClick=${() => act("stop", { bot: bot.id, turn: view.turn })} />`
               : (view.canDictate || canDictateSoon) && html`<${Round} icon="mic" label="Dictate" help="Dictate into this message" disabled=${canDictateSoon} onClick=${() => act("startDictation")} />`}
             ${view.isHandsFree ? html`<span class="pair"><${MuteButton} view=${view} size=${34} /><${HangUpButton} size=${34} /></span>`
               : view.onlyShows ? null
@@ -182,7 +185,7 @@ export function Composer({ view, bot, away, canAttach, open, settings, onConnect
               : html`<${Round} icon="voice" kind=${busy || showsSend ? "" : "prominent voice"} label="Start Hands-free" help="Start a hands-free call"
                   disabled=${!view.isUsable} onClick=${() => act("startCall")} />`}
             ${showsSend && (busy ? html`
-              ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => steer(null)}>Send now</button>`}
+              ${canSteer(draft.images) && html`<button class="push large" disabled=${!canSend} title=${queueHelp} onClick=${() => submit(view.turn)}>Send now</button>`}
               <button class="push large default" disabled=${!canSend} title=${queueHelp} onClick=${send}>Queue</button>`
               : html`<${Round} icon="up" kind="send" label="Send Message"
                   help=${away?.isShown ? `Send when ${away.name} is back (Return)` : "Send Message (Return)"} disabled=${!canSend} onClick=${send} />`)}`}

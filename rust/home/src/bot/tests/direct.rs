@@ -659,7 +659,7 @@ async fn steering_reaches_codex_in_the_turn_and_claude_in_its_leftover_reply() {
         world.submit("What else?");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert_eq!(
@@ -688,7 +688,7 @@ async fn steering_during_approval_queues_the_draft_until_the_user_decides() {
         let view = world.wait("the question", |view| !view.agents.approvals.is_empty() && !view.can_steer).await;
         let asked = view.agents.approvals[0].clone();
         world.act(Act::Type { bot: "first".into(), text: "What else?".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
+        world.send_now();
         let view = world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         assert_eq!(view.draft.queued[0].text, "What else?");
         assert_eq!(view.agents.approvals, std::slice::from_ref(&asked));
@@ -931,7 +931,7 @@ async fn live(runner: Runner, program: &str, make: impl Fn(&str) -> String) {
     world.submit("Tell me a story of three hundred words about a ship.");
     eventually(&world, "the story", |view| view.lines.len() >= before + 2).await;
     let start = Instant::now();
-    world.act(Act::Stop);
+    world.stop();
     eventually(&world, "the stop", View::can_submit).await;
     println!("stopped after {:.1?} at: {}", start.elapsed(), last(&world.view()));
     ask(&world, "Just say okay.").await;
@@ -1067,7 +1067,7 @@ async fn handoff_keeps_bots_separate_and_waits_for_a_running_turn() {
     let view = world.wait("blocked", |v| v.agents.switch_blocked).await;
     assert_eq!(view.agents.runner, Runner::Claude);
     assert!(!world.read("claude.said").contains(r#""interrupt""#));
-    world.act(Act::Stop);
+    world.stop();
     world.wait("stopped", |v| v.can_submit() && !v.agents.switch_blocked).await;
     world.say("second secret").await;
     run_with(&world, Runner::Codex).await;
@@ -1321,7 +1321,7 @@ async fn queued_and_steered_skills_reach_the_bot_too() {
         world.submit("/check later");
         world.wait("the queue", |view| view.draft.queued.len() == 1).await;
         world.act(Act::Type { bot: "first".into(), text: "/check Ask Dashboard for blue".into() });
-        world.act(Act::Steer { bot: "first".into(), id: None, asked: None });
+        world.send_now();
 
         let view = world.wait("the queued reply", |view| view.can_submit() && last(view) == answer).await;
         assert!(
@@ -2272,7 +2272,7 @@ async fn antigravity_chat_reloads_without_replay_and_stops() {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0]["tool"], "command");
     assert_eq!(steps[0]["status"], "failed");
-    world.act(Act::Stop);
+    world.stop();
     world.wait("stopped", View::can_submit).await;
     assert_eq!(last(&world.say("Hello again").await), "Resumed.");
 }
@@ -2291,7 +2291,7 @@ async fn antigravity_round_and_chat_wait_for_single_use_decisions() {
     world.wait("denial", |v| last(v) == "Declined." && v.can_submit()).await;
     world.submit("Please verify approval again");
     world.wait("another approval", |v| !v.agents.approvals.is_empty()).await;
-    world.act(Act::Stop);
+    world.stop();
     world.wait("approval cancelled", |v| v.agents.approvals.is_empty() && v.can_submit()).await;
     assert_eq!(world.read("agy.withdrawn").trim(), "cancelled");
 }
@@ -2532,7 +2532,7 @@ async fn a_direct_turn_they_left_shows_when_they_come_back_until_it_ends() {
     world.act(switch("first"));
     let view = world.wait("the chat", |view| name(view) == "GucciBot" && view.can_submit()).await;
     assert_eq!((turn(&view), json!(view)["mood"].clone()), (json!("working"), json!("thinking")));
-    world.act(Act::Stop);
+    world.stop();
     let view = world.wait("the end", |view| turn(view).is_null()).await;
     assert_eq!((json!(view)["bots"][0]["activity"].clone(), json!(view)["mood"].clone()), (Value::Null, json!("awake")));
 }

@@ -1,3 +1,6 @@
+use std::{fmt, sync::Arc};
+
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{Error, Result};
@@ -15,20 +18,50 @@ pub enum Frame {
     Bytes { id: u64, what: String, data: Vec<u8> },
 }
 
+/// A frame that's ready to be sent, so it's known to fit. Cloning it takes no more memory.
+#[derive(Clone, PartialEq)]
+pub struct Packed(Arc<Vec<u8>>);
+
+impl fmt::Debug for Packed {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Packed({} bytes)", self.size())
+    }
+}
+
+impl Packed {
+    /// A [`Frame::Json`] with this. It has to be something that can be JSON.
+    pub fn json(word: &impl Serialize) -> Result<Self> {
+        let mut bytes = vec![JSON];
+        serde_json::to_writer(&mut bytes, word).expect("JSON can be written");
+        Self::new(bytes)
+    }
+
+    /// A [`Frame::Bytes`].
+    pub fn bytes(id: u64, what: &str, data: &[u8]) -> Result<Self> {
+        let length = u16::try_from(what.len()).map_err(|_| Error::TooBig)?;
+        Self::new([&[BYTES], &id.to_be_bytes()[..], &length.to_be_bytes(), what.as_bytes(), data].concat())
+    }
+
+    fn new(bytes: Vec<u8>) -> Result<Self> {
+        if bytes.len() > MOST_IN_A_FRAME { Err(Error::TooBig) } else { Ok(Self(Arc::new(bytes))) }
+    }
+
+    /// How much memory it takes, and how many bytes go over the link.
+    pub fn size(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn part(&self, from: usize, to: usize) -> &[u8] {
+        &self.0[from..to]
+    }
+}
+
 impl Frame {
-    pub(crate) fn encode(&self) -> Result<Vec<u8>> {
-        let bytes = match self {
-            Frame::Json(value) => {
-                let mut bytes = vec![JSON];
-                serde_json::to_writer(&mut bytes, value).expect("JSON can be written");
-                bytes
-            }
-            Frame::Bytes { id, what, data } => {
-                let length = u16::try_from(what.len()).map_err(|_| Error::TooBig)?;
-                [&[BYTES], &id.to_be_bytes()[..], &length.to_be_bytes(), what.as_bytes(), data].concat()
-            }
-        };
-        if bytes.len() > MOST_IN_A_FRAME { Err(Error::TooBig) } else { Ok(bytes) }
+    pub fn pack(&self) -> Result<Packed> {
+        match self {
+            Frame::Json(value) => Packed::json(value),
+            Frame::Bytes { id, what, data } => Packed::bytes(*id, what, data),
+        }
     }
 
     /// Nothing when it isn't a frame.

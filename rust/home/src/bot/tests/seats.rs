@@ -84,6 +84,7 @@ async fn a_call_is_only_on_the_device_that_started_it() {
     phone.act(Act::HangUp);
     phone.see("the end", |view| !view.is_hands_free).await;
     assert!(world.now().await.is_hands_free);
+    world.until("the microphone to close", || world.pretend.microphone().is_none()).await;
     world.act(Act::ToggleMute);
     world.until("the microphone", || world.pretend.microphone() == Some(true)).await;
     world.tell("Are you still there?").await;
@@ -177,7 +178,7 @@ async fn stop_steer_and_the_queue_work_from_either_device() {
     phone.act(Act::RemoveQueued { id: view.draft.queued[1].id.clone() });
     world.see("one less", |view| view.draft.queued.len() == 1).await;
     // The other device stops what this one asked for.
-    phone.act(Act::Stop);
+    phone.stop();
     for device in [&world.desk, &phone] {
         let view = device.see("the stop", |view| view.phase == Phase::Ready && view.draft.is_paused).await;
         assert_eq!(view.draft.queued[0].text, "Second");
@@ -196,6 +197,36 @@ async fn stop_steer_and_the_queue_work_from_either_device() {
     }
 }
 
+/// They can be on their way for so long that another turn goes on by then.
+#[tokio::test]
+async fn stop_and_send_now_are_only_for_the_turn_they_name() {
+    let (world, phone) = with_phone("first", at_work).await;
+    let is_at_it = |view: &View| last(view) == BUSY.trim() && view.can_steer;
+    world.submit("First");
+    let first = phone.see("the first reply", is_at_it).await.turn;
+    world.answer(|_, _| done("Okay."));
+    assert_eq!(world.see("its end", |view| view.phase == Phase::Ready).await.turn, None);
+    world.answer(at_work);
+    world.submit("Second");
+    let second = phone.see("the second reply", is_at_it).await.turn;
+    assert!(first.is_some() && second > first);
+
+    let stop = |bot: &str, turn| phone.act(Act::Stop { bot: bot.into(), turn });
+    [("first", first), ("first", None), ("z", second)].into_iter().for_each(|(bot, turn)| stop(bot, turn));
+    phone.act(Act::Submit { bot: "first".into(), text: "And this".into(), revision: 0, turn: first, asked: None });
+    let send_now = |id: &str, turn| phone.act(Act::Steer { bot: "first".into(), id: id.into(), turn });
+    let id = phone.see("the queue", |view| view.draft.queued.len() == 1).await.draft.queued[0].id.clone();
+    send_now(&id, first);
+    let view = phone.now().await;
+    assert_eq!((view.phase, view.turn, view.draft.queued.len(), view.draft.steering), (Phase::Thinking, second, 1, None));
+    assert_eq!(world.sent_to("main").len(), 2);
+
+    send_now(&id, second);
+    phone.see("the message in the reply", |view| view.draft.queued.is_empty() && texts(view).contains(&"And this")).await;
+    stop("first", second);
+    phone.see("the end", |view| view.phase == Phase::Ready).await;
+}
+
 #[tokio::test]
 async fn either_device_steers_what_the_other_asked_for() {
     let script = |_: &str, text: &str| if text.starts_with("First") { running(BUSY) } else { done("Revised.") };
@@ -203,14 +234,14 @@ async fn either_device_steers_what_the_other_asked_for() {
         let (world, phone) = with_phone("first", script).await;
         world.submit("First");
         phone.wait("something to steer", |view| view.can_steer && last(view) == BUSY.trim()).await;
-        let id = if is_queued {
+        if is_queued {
             world.submit("Go left");
-            Some(phone.wait("the queue", |view| view.draft.queued.len() == 1).await.draft.queued[0].id.clone())
+            let view = phone.wait("the queue", |view| view.draft.queued.len() == 1).await;
+            phone.steer(view.draft.queued[0].id.clone());
         } else {
             type_in(&phone, "first", "Go left");
-            None
-        };
-        phone.act(Act::Steer { bot: "first".into(), id, asked: None });
+            phone.send_now();
+        }
         for device in [&world.desk, &phone] {
             let view = device.see("the new reply", |view| view.phase == Phase::Ready && view.lines.len() == 4).await;
             assert_eq!(texts(&view), ["First", BUSY.trim(), "Go left", "Revised."]);
@@ -405,9 +436,10 @@ async fn a_late_typed_yes_deletes_nobody_else() {
     let (world, phone) = with_phone("first", asking_twice("(delete Waffle)", "(delete Zebra)")).await;
     let asks = |view: &View, question: &str| view.can_submit() && last(view).ends_with(question);
     world.submit("Do this");
-    let asked = world.see("the first question", |view| asks(view, "Should I delete Waffle?")).await.asked;
+    let view = world.see("the first question", |view| asks(view, "Should I delete Waffle?")).await;
+    let (asked, revision) = (view.asked, view.draft.revision);
     type_in(&world, "first", "Yes");
-    let late = Act::Submit { bot: "first".into(), asked };
+    let late = Act::Submit { bot: "first".into(), text: "Yes".into(), revision, turn: None, asked };
     phone.say("No").await;
     phone.submit("Something else");
     phone.see("the second question", |view| asks(view, "Should I delete Zebra?")).await;

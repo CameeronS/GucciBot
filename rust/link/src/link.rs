@@ -9,11 +9,11 @@ use std::{
 
 use serde::Serialize;
 use tokio::{
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     time::{Instant, sleep_until},
 };
 
-use crate::{Error, Frame, Result, frame::MOST_IN_A_FRAME, keys::PublicKey, noise::Cipher, pipe::Pipe};
+use crate::{Error, Frame, Packed, Result, frame::MOST_IN_A_FRAME, keys::PublicKey, noise::Cipher, pipe::Pipe};
 
 /// A side that has nothing to say says so this often.
 const HERE_EVERY: Duration = Duration::from_secs(6);
@@ -28,8 +28,11 @@ const PART: usize = 32 * 1024;
 /// How many parts may be on their way. Without a limit, a slow device's would pile up in the relay. An answer to
 /// [`Kind::Ask`] waits behind them, so together they have to fit through a slow line in less than [`ANSWER_WITHIN`].
 const WINDOW: usize = 8;
-/// Frames that wait to be sent. [`Link::send`] waits when there are more.
+/// So many frames may wait to be sent, and so many bytes of them. [`Link::send`] waits when there are more.
 const QUEUE: usize = 64;
+const MOST_UNSENT: usize = MOST_IN_A_FRAME;
+/// So many bytes may have arrived before the app receives them. The other side sends no more after that.
+const MOST_UNREAD: usize = MOST_IN_A_FRAME;
 
 /// How a link reaches the other side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -45,11 +48,23 @@ pub enum Route {
 pub struct Link {
     who: PublicKey,
     route: Route,
-    outbox: mpsc::Sender<Vec<u8>>,
-    inbox: Mutex<mpsc::UnboundedReceiver<Frame>>,
-    /// Tells the task that a frame was received, so the other side may send more.
-    taken: mpsc::UnboundedSender<()>,
+    outbox: mpsc::Sender<Unsent>,
+    /// A permit for each byte that may still wait.
+    room: Arc<Semaphore>,
+    /// The frames with their size.
+    inbox: Mutex<mpsc::UnboundedReceiver<(Frame, usize)>>,
+    news: mpsc::UnboundedSender<News>,
     cut: Cut,
+}
+
+/// It has its room until all of it is sent.
+type Unsent = (Packed, OwnedSemaphorePermit);
+
+/// What a [`Link`] tells its task.
+enum News {
+    /// The app received a frame of this size, so the other side may send more.
+    Received(usize),
+    BreakOff,
 }
 
 /// Set when the home removes a device. All links of that device share it, also one that's just ending or whose last
@@ -76,17 +91,28 @@ impl fmt::Debug for Link {
 impl Link {
     /// Returns once the frame is on its way, not once it's there.
     pub async fn send(&self, frame: Frame) -> Result<()> {
-        let frame = frame.encode()?;
+        self.send_packed(frame.pack()?).await
+    }
+
+    /// The same. It never fails for being too big.
+    pub async fn send_packed(&self, frame: Packed) -> Result<()> {
         if self.cut.is_set() {
             return Err(Error::Ended);
         }
-        self.outbox.send(frame).await.map_err(|_| Error::Ended)
+        let size = frame.size().try_into().map_err(|_| Error::TooBig)?;
+        let room = self.room.clone().acquire_many_owned(size).await.map_err(|_| Error::Ended)?;
+        self.outbox.send((frame, room)).await.map_err(|_| Error::Ended)
+    }
+
+    /// Hangs up at once. What was sent and still waits here gets lost.
+    pub fn break_off(&self) {
+        let _ = self.news.send(News::BreakOff);
     }
 
     /// The next frame, or nothing when the link is over.
     pub async fn receive(&self) -> Option<Frame> {
-        let frame = self.inbox.lock().await.recv().await?;
-        let _ = self.taken.send(());
+        let (frame, size) = self.inbox.lock().await.recv().await?;
+        let _ = self.news.send(News::Received(size));
         // Whoever was removed isn't heard anymore, even if it spoke before.
         (!self.cut.is_set()).then_some(frame)
     }
@@ -198,23 +224,27 @@ pub enum End {
 pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>, cut: Cut) -> (Link, Cord, oneshot::Receiver<End>) {
     let (outbox, to_send) = mpsc::channel(QUEUE);
     let (arrived, inbox) = mpsc::unbounded_channel();
-    let (taken, was_taken) = mpsc::unbounded_channel();
+    let (news, to_hear) = mpsc::unbounded_channel();
     let (orders, ordered) = mpsc::unbounded_channel();
     let (ended, end) = oneshot::channel();
-    let link = Link { who: line.who, route: line.route, outbox, inbox: Mutex::new(inbox), taken, cut: cut.clone() };
+    let room = Arc::new(Semaphore::new(MOST_UNSENT));
+    let link = Link { who: line.who, route: line.route, outbox, room, inbox: Mutex::new(inbox), news, cut: cut.clone() };
     let now = Instant::now();
     let keeper = Keeper {
         line,
         outbox: to_send,
         inbox: arrived,
-        taken: was_taken,
+        news: to_hear,
         orders: ordered,
         held: true,
         cards,
         cut,
         sending: None,
         window: WINDOW,
+        untold: 0,
         owed: 0,
+        held_back: 0,
+        unread: 0,
         parts: vec![],
         heard: now,
         said: now,
@@ -232,20 +262,26 @@ pub fn open(line: Line, cards: mpsc::UnboundedSender<Vec<u8>>, cut: Cut) -> (Lin
 /// noticing the rest.
 struct Keeper {
     line: Line,
-    outbox: mpsc::Receiver<Vec<u8>>,
-    inbox: mpsc::UnboundedSender<Frame>,
-    taken: mpsc::UnboundedReceiver<()>,
+    outbox: mpsc::Receiver<Unsent>,
+    inbox: mpsc::UnboundedSender<(Frame, usize)>,
+    news: mpsc::UnboundedReceiver<News>,
     orders: mpsc::UnboundedReceiver<Order>,
     /// Whether anyone still has the [`Cord`].
     held: bool,
     cards: mpsc::UnboundedSender<Vec<u8>>,
     cut: Cut,
     /// The frame that's being sent, and how much of it was.
-    sending: Option<(Vec<u8>, usize)>,
+    sending: Option<(Unsent, usize)>,
     /// How many more parts may be sent before the other side took some in.
     window: usize,
-    /// How many parts were taken in without saying so.
+    /// How many parts came that the other side doesn't know were taken in. It sends no more than [`WINDOW`] of them.
+    untold: usize,
+    /// So many of them were taken in.
     owed: usize,
+    /// How many parts arrived that don't count as taken in until the app received enough of what's before them.
+    held_back: usize,
+    /// How many bytes wait for the app.
+    unread: usize,
     /// The start of a frame that's arriving.
     parts: Vec<u8>,
     heard: Instant,
@@ -307,7 +343,17 @@ impl Keeper {
                 }
             },
             () = std::future::ready(()), if self.sending.is_some() && self.window > 0 => self.send_part()?,
-            Some(()) = self.taken.recv() => self.take_in(1)?,
+            Some(news) = self.news.recv() => match news {
+                News::Received(size) => {
+                    self.unread -= size;
+                    self.held_back += 1;
+                    self.let_more_come()?;
+                }
+                News::BreakOff => {
+                    let _ = self.say(Kind::Bye, &[]);
+                    return Ok(Some(End::Done));
+                }
+            },
         }
         Ok(None)
     }
@@ -318,12 +364,12 @@ impl Keeper {
     }
 
     fn send_part(&mut self) -> Result<()> {
-        let Some((frame, sent)) = self.sending.take() else { return Ok(()) };
-        let end = frame.len().min(sent + PART);
-        let is_last = end == frame.len();
+        let Some(((frame, room), sent)) = self.sending.take() else { return Ok(()) };
+        let end = frame.size().min(sent + PART);
+        let is_last = end == frame.size();
         self.window -= 1;
-        self.say(if is_last { Kind::Last } else { Kind::Part }, &frame[sent..end])?;
-        self.sending = (!is_last).then_some((frame, end));
+        self.say(if is_last { Kind::Last } else { Kind::Part }, frame.part(sent, end))?;
+        self.sending = (!is_last).then_some(((frame, room), end));
         Ok(())
     }
 
@@ -350,24 +396,42 @@ impl Keeper {
     }
 
     fn arrive(&mut self, kind: Kind, part: &[u8]) -> Result<()> {
-        if self.parts.len() + part.len() > MOST_IN_A_FRAME {
+        self.untold += 1;
+        if self.untold > WINDOW || self.parts.len() + part.len() > MOST_IN_A_FRAME {
             return Err(Error::Ended);
         }
         self.parts.extend_from_slice(part);
         if kind == Kind::Part {
+            self.held_back += 1;
+            return self.let_more_come();
+        }
+        let parts = std::mem::take(&mut self.parts);
+        let (size, frame) = (parts.len(), Frame::decode(&parts).ok_or(Error::Ended)?);
+        drop(parts);
+        // The last part counts as taken in once the app received the frame, so frames it doesn't want can't pile up.
+        if self.inbox.send((frame, size)).is_err() {
             return self.take_in(1);
         }
-        let frame = Frame::decode(&std::mem::take(&mut self.parts)).ok_or(Error::Ended)?;
-        // The last part counts as taken in once the app received the frame, so frames it doesn't want can't pile up.
-        if self.inbox.send(frame).is_err() { self.take_in(1) } else { Ok(()) }
+        self.unread += size;
+        Ok(())
+    }
+
+    /// Unless the app is too far behind. A frame alone always has room.
+    fn let_more_come(&mut self) -> Result<()> {
+        if self.unread + self.parts.len() > MOST_UNREAD {
+            return Ok(());
+        }
+        let parts = std::mem::take(&mut self.held_back);
+        self.take_in(parts)
     }
 
     fn take_in(&mut self, parts: usize) -> Result<()> {
         self.owed += parts;
         // Saying it for each part would double the messages.
         if self.owed >= WINDOW / 2 {
-            let owed = std::mem::take(&mut self.owed) as u8;
-            self.say(Kind::Taken, &[owed])?;
+            let owed = std::mem::take(&mut self.owed);
+            self.untold -= owed;
+            self.say(Kind::Taken, &[owed as u8])?;
         }
         Ok(())
     }
@@ -471,6 +535,21 @@ mod tests {
             line.pipe.send(message).unwrap();
         });
         assert_eq!(end.await, (End::Lost, None));
+    }
+
+    /// What the app doesn't receive would pile up here otherwise.
+    #[tokio::test]
+    async fn frames_that_nobody_said_could_come_end_the_link() {
+        let (mut bad, good) = pair();
+        let (link, _cord, mut end) = open(good, mpsc::unbounded_channel().0, Cut::default());
+        for _ in 0..WINDOW {
+            bad.say(Kind::Last, b"\0\"hello\"").unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(end.try_recv().is_err(), "so many may come");
+        bad.say(Kind::Last, b"\0\"hello\"").unwrap();
+        assert_eq!(timeout(Duration::from_secs(5), end).await.expect("the link ends").unwrap(), End::Lost);
+        assert_eq!(link.receive().await, Some(Frame::Json(json!("hello"))));
     }
 
     #[tokio::test]

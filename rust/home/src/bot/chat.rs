@@ -57,6 +57,7 @@ pub(super) struct Chat {
 /// What the bot is doing for the user right now. It ends when this goes, so a chat with one turn in it can't have another
 /// one going on.
 pub(super) struct Turn {
+    pub number: u64,
     /// The device it's for. Only that one speaks.
     pub seat: Rc<Sitting>,
     pub following: Option<(ThreadRef, String)>,
@@ -108,8 +109,8 @@ impl Chat {
 }
 
 impl Turn {
-    pub fn new(seat: Rc<Sitting>, task: AbortHandle) -> Self {
-        Self { seat, following: None, steer: None, is_typing: false, is_stopped: Rc::default(), task }
+    pub fn new(number: u64, seat: Rc<Sitting>, task: AbortHandle) -> Self {
+        Self { number, seat, following: None, steer: None, is_typing: false, is_stopped: Rc::default(), task }
     }
 
     pub fn stop(&self) {

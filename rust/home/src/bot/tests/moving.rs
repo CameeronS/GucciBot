@@ -633,6 +633,7 @@ fn chat_file(world: &World) -> PathBuf {
 
 /// Nobody can write there any more, as on a full disk, or again.
 fn lock(folder: &std::path::Path, is_locked: bool) {
+    use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(folder).unwrap();
     fs::set_permissions(folder, fs::Permissions::from_mode(if is_locked { 0o555 } else { 0o755 })).unwrap();
 }
@@ -864,7 +865,7 @@ async fn a_busy_bot_finishes_first() {
     assert_eq!(look["busy"], "GucciBot is still busy. Try again when it’s done.");
     two.begins().await;
     assert_eq!(why(&two.ends().await), "GucciBot is still busy. Try again when it’s done.");
-    two.old.world.act(Act::Stop);
+    two.old.world.stop();
     // The agent needs a moment to stop.
     let start = Instant::now();
     while !two.asks("look_at_move", "this", &two.new.id()).await.unwrap()["busy"].is_null() {

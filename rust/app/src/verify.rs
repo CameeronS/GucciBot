@@ -126,14 +126,17 @@ async fn view(State(state): State<Bridge>, headers: HeaderMap) -> Result<Json<Va
 
 async fn act(State(state): State<Bridge>, headers: HeaderMap, Json(act): Json<Value>) -> Result<Json<Value>, StatusCode> {
     authorized(&headers, &state.token)?;
-    Ok(told(bots::of(&state.app).answer("act", json!({"act": act}), true)).await)
+    let bots = bots::of(&state.app);
+    Ok(told(bots.answer("act", json!({"at": bots.at(), "act": act}), true)).await)
 }
 
-/// A command of the main page, such as `{"name": "homes", "with": {}}`.
+/// A command of the main page, such as `{"name": "homes", "with": {}}`. It's for the bots that the page shows now.
 async fn command(State(state): State<Bridge>, headers: HeaderMap, Json(it): Json<Value>) -> Result<Json<Value>, StatusCode> {
     authorized(&headers, &state.token)?;
     let name = it["name"].as_str().unwrap_or_default();
-    Ok(told(bots::of(&state.app).answer(name, it["with"].clone(), true)).await)
+    let (bots, mut with) = (bots::of(&state.app), it["with"].clone());
+    with["at"] = bots.at();
+    Ok(told(bots.answer(name, with, true)).await)
 }
 
 async fn told(answer: Option<BoxFuture<'static, Outcome>>) -> Json<Value> {

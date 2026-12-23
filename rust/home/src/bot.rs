@@ -45,7 +45,7 @@ mod tests;
 pub use skills::{Connections, read_skill};
 
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut},
     collections::{BTreeMap, HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -82,7 +82,7 @@ use guccibot_homes::{Hears, Say};
 use jiff::Timestamp;
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::{AbortHandle, LocalSet, spawn_local},
     time::sleep,
 };
@@ -95,6 +95,7 @@ use self::{
     chat::{Chat, Turn},
     ordering::Undelivered,
     phase::{Doing, Start, Work},
+    progress::Followed,
     seats::{Here, Sitting},
     settings::Settings,
 };
@@ -109,7 +110,7 @@ use crate::speech::mouth;
 use crate::{
     elsewhere,
     speech::{Manner, Order},
-    view::{Act, Alerts, AskId, Asking, Attention, Line, Model, Phase, Picture, Shared, View},
+    view::{Act, Alerts, AskId, Asking, Attention, Draft, Line, Model, Phase, Picture, Shared, View},
 };
 
 const DEFAULT_VOICE: &str = "Harper";
@@ -117,6 +118,8 @@ const RAN_OUT: &str = "T3 Code's approval ran out or was taken back. Connect aga
 
 /// The shortest time between two views. The last change always gets there.
 const FRAME: Duration = Duration::from_millis(33);
+/// So many bytes of a [`FarWord`] may wait for the bots. They're only words, so that's far more than anyone says.
+const MOST_UNHEARD: usize = 4 * 1024 * 1024;
 
 /// Something for the windows to react to.
 #[derive(Debug, Clone)]
@@ -191,6 +194,8 @@ pub struct Status {
 
 /// Something to do on the bots' own thread.
 type Job = Box<dyn FnOnce(&Rc<Bots>) + Send>;
+/// What a device on another computer says while the user talks, with its share of [`MOST_UNHEARD`].
+type FarWord = (Value, OwnedSemaphorePermit);
 
 /// What any thread may look at.
 struct Pictures {
@@ -356,6 +361,7 @@ impl Home {
                 state: RefCell::new(state),
                 seats: RefCell::default(),
                 shelf: Default::default(),
+                last_turn: Cell::new(0),
                 #[cfg(feature = "direct")]
                 steps: Default::default(),
             });
@@ -451,6 +457,16 @@ impl Seat {
         self.run(move |here| here.act(act));
     }
 
+    /// The same, and says when it's done.
+    pub(crate) fn act_and_tell(&self, act: Act) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let (done, is_done) = oneshot::channel();
+        self.run(move |here| {
+            here.act(act);
+            _ = done.send(());
+        });
+        async { is_done.await.map_err(|_| "GucciBot is quitting.".into()) }
+    }
+
     /// The user goes to the bots of another home, or comes back. While they're away this seat keeps no microphone ready.
     pub fn go_elsewhere(&self, is_elsewhere: bool) {
         self.run(move |here| {
@@ -461,13 +477,17 @@ impl Seat {
 
     /// For a device on another computer, which hears and speaks by itself with a [`JoinedSound`]. `say` is for what the seat
     /// wants from that, and what this returns takes what it tells. Dropping it ends the call and whatever is being recorded
-    /// or said. Another one takes the place of the last.
+    /// or said. Another one takes the place of the last. It takes no more than [`MOST_UNHEARD`] ahead of the seat.
     ///
     /// [`JoinedSound`]: crate::JoinedSound
     pub fn speech(&self, say: Say) -> Hears {
         let (to_seat, words) = mpsc::unbounded_channel();
         self.run(move |here| here.hear_afar(move |word| say(word), words));
-        Box::new(move |word| _ = to_seat.send(word))
+        let room = Arc::new(Semaphore::new(MOST_UNHEARD));
+        Box::new(move |word| {
+            let size = u32::try_from(size_of::<Value>() + word.to_string().len()).unwrap_or(u32::MAX);
+            room.clone().try_acquire_many_owned(size).is_ok_and(|room| to_seat.send((word, room)).is_ok())
+        })
     }
 
     /// Puts these in the draft. Whether or not anyone waits for that.
@@ -627,9 +647,8 @@ struct State {
     exchanges: usize,
     /// Held while a bot hears something from another one.
     hearing: HashMap<String, Rc<tokio::sync::Mutex<()>>>,
-    /// The bots with a turn that was going on already when their chat opened, until it ends. With how often the bot
-    /// had started over then.
-    followed: HashMap<String, Option<usize>>,
+    /// The bots with a turn that was going on already when their chat opened, until it ends.
+    followed: HashMap<String, Followed>,
     /// The steps so far of the turns that no chat started, by bot.
     progress: HashMap<String, Vec<guccibot_core::activity::Step>>,
     undelivered: Vec<Undelivered>,
@@ -840,6 +859,8 @@ struct Bots {
     seats: RefCell<Vec<Rc<Sitting>>>,
     /// Held while changing how the bots look in T3 Code, so that happens one change after the other.
     shelf: tokio::sync::Mutex<()>,
+    /// The number of the last turn, or of what a device did last without one. See `turn` in `View`.
+    last_turn: Cell<u64>,
     /// The same for the steps of a move to or from another home.
     #[cfg(feature = "direct")]
     steps: tokio::sync::Mutex<()>,
@@ -859,6 +880,11 @@ impl Bots {
     fn change(&self) -> RefMut<'_, State> {
         self.changed.notify_one();
         self.state.borrow_mut()
+    }
+
+    fn next_turn(&self) -> u64 {
+        self.last_turn.set(self.last_turn.get() + 1);
+        self.last_turn.get()
     }
 
     /// Marks a bot as having this for the user, unless they're looking at it or talking to it already. Catches their
@@ -1323,7 +1349,7 @@ impl Here {
                 this.fail_turn(&id, error);
             }
         });
-        self.change().chat(bot).turn = Some(Turn::new(self.seat.clone(), task));
+        self.change().chat(bot).turn = Some(Turn::new(self.next_turn(), self.seat.clone(), task));
     }
 
     /// Lets the user record or listen to something, without the bot.
@@ -1334,7 +1360,8 @@ impl Here {
                 this.fail(error);
             }
         });
-        self.change_own().task = Some(task);
+        let own = &mut *self.change_own();
+        (own.task, own.turn) = (Some(task), self.next_turn());
     }
 
     fn stop_doing(&self) {
@@ -1467,37 +1494,41 @@ impl Here {
         (own.voice, own.speed) = (bot.voice, speed);
     }
 
+    /// Puts what the user typed in the draft for this bot.
+    fn write(&self, bot: &str, text: String) {
+        if self.own().draft.text.is_empty() {
+            self.get_ready();
+        }
+        if bot == self.current() {
+            self.note_typed(&text);
+        }
+        if let Some(draft) = self.seat.change_own().draft_of(bot) {
+            draft.text = text;
+        }
+    }
+
     fn act(&self, act: Act) {
         trace::act(&act);
         let current = self.current();
         match act {
-            Act::Type { bot, text } => {
-                if self.own().draft.text.is_empty() {
-                    self.get_ready();
-                }
-                if bot == current {
-                    self.note_typed(&text);
-                }
-                if let Some(draft) = self.seat.change_own().draft_of(&bot) {
-                    draft.text = text;
-                }
-            }
+            Act::Type { bot, text } => self.write(&bot, text),
             Act::ReplyToProvider { bot, request, picked } => {
                 if bot == current {
                     self.reply_to_provider(&bot, &request, picked);
                 }
             }
-            Act::Submit { bot, asked } => {
-                if bot == current {
-                    self.submit(false, asked);
+            Act::Submit { bot, text, revision, turn, asked } => {
+                let is_same = |draft: &mut Draft| draft.revision == revision;
+                if self.seat.change_own().draft_of(&bot).is_some_and(is_same) {
+                    self.write(&bot, text);
+                    if bot == current {
+                        self.submit(self.goes_on(turn), asked);
+                    }
                 }
             }
-            Act::Steer { bot, id, asked } => {
-                if bot == current {
-                    match id {
-                        Some(id) => self.steer(&id),
-                        None => self.submit(true, asked),
-                    }
+            Act::Steer { bot, id, turn } => {
+                if bot == current && self.goes_on(turn) {
+                    self.steer(&id);
                 }
             }
             Act::EditQueued { id } => self.edit_queued(&id),
@@ -1511,7 +1542,11 @@ impl Here {
             }
             Act::RemoveImage { id } => self.change_own().draft.images.retain(|image| image.id != id),
             Act::DismissDraftProblem => self.change_own().draft.problem = None,
-            Act::Stop => self.stop(),
+            Act::Stop { bot, turn } => {
+                if bot == current && self.goes_on(turn) {
+                    self.stop();
+                }
+            }
             Act::Talk => self.talk(),
             Act::SendRecording => self.send_recording(),
             Act::CancelRecording => self.cancel_recording(),

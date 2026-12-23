@@ -652,6 +652,9 @@ pub struct View {
     /// Whether the microphone stays open between recordings, so they start at once.
     pub keeps_ready: bool,
     pub can_steer: bool,
+    /// The number of what Stop would end: the bot's turn, or what goes on at this device alone. Another one has another
+    /// number for as long as the home runs, so nothing that comes late can end it.
+    pub turn: Option<u64>,
     /// What the chat's own turn is doing now.
     pub current_step: Option<&'static str>,
     pub pause: Pause,
@@ -809,6 +812,7 @@ impl View {
             is_locked: false,
             keeps_ready: true,
             can_steer: false,
+            turn: None,
             current_step: None,
             pause: Pause::default(),
             launch_at_login: false,
@@ -1049,6 +1053,7 @@ impl Serialize for View {
         view.serialize_field("isRecording", &self.is_recording())?;
         view.serialize_field("canDictate", &self.can_dictate())?;
         view.serialize_field("canSteer", &(self.can_steer && self.draft.steering.is_none()))?;
+        view.serialize_field("turn", &self.turn)?;
         view.serialize_field("canSubmit", &(self.can_submit() || self.can_queue()))?;
         view.serialize_field("earlier", &self.earlier)?;
         view.serialize_field("lines", &self.lines)?;
@@ -1155,15 +1160,21 @@ pub enum Act {
         request: String,
         picked: Option<guccibot_core::question::Picked>,
     },
+    /// Sends this, whatever the home had of it. The draft was at this `revision` when the user did, and once it's at another
+    /// that one has gone out already. With a `turn` the bot hears it in the middle of that, if it still goes on.
     Submit {
         bot: String,
+        text: String,
+        revision: u64,
+        turn: Option<u64>,
         /// What the bot asked when the user sent this, if anything. Their words can't answer something else.
         asked: Option<AskId>,
     },
+    /// Has the bot hear the message that waits with this id in the middle of its `turn`. It goes on waiting once that's over.
     Steer {
         bot: String,
-        id: Option<String>,
-        asked: Option<AskId>,
+        id: String,
+        turn: Option<u64>,
     },
     EditQueued {
         id: String,
@@ -1178,8 +1189,11 @@ pub enum Act {
         id: String,
     },
     DismissDraftProblem,
-    /// Stops the reply.
-    Stop,
+    /// Stops the reply that has the number `turn` in the view, or whatever else has. It does nothing to any other.
+    Stop {
+        bot: String,
+        turn: Option<u64>,
+    },
     /// Starts a recording, as holding the hotkey does.
     Talk,
     SendRecording,
@@ -1552,9 +1566,10 @@ mod tests {
         );
         let asked = AskId::fresh();
         assert_eq!(read(json!({"do":"answerProposal", "id":asked, "yes":true})), Act::AnswerProposal { id: asked, yes: true });
-        assert_eq!(read(json!({"do":"submit", "bot":"max"})), Act::Submit { bot: "max".into(), asked: None });
-        let sent = json!({"do":"submit", "bot":"max", "asked":asked});
-        assert_eq!(read(sent), Act::Submit { bot: "max".into(), asked: Some(asked) });
+        let submit = |asked| Act::Submit { bot: "max".into(), text: "Yes".into(), revision: 2, turn: None, asked };
+        assert_eq!(read(json!({"do":"submit", "bot":"max", "text":"Yes", "revision":2})), submit(None));
+        let sent = json!({"do":"submit", "bot":"max", "text":"Yes", "revision":2, "asked":asked});
+        assert_eq!(read(sent), submit(Some(asked)));
 
         let mut view = three().3;
         let added_by = guccibot_core::rules::Author::Bot("Potato".into());

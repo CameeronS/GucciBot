@@ -30,7 +30,7 @@ impl Engine for Home {
     fn sit(&self, device: &str, tell: Tell) -> Box<dyn guccibot_homes::Seat> {
         let copies = tell.clone();
         let copy = Arc::new(move |text| {
-            copies(guccibot_homes::Change::Copy(text));
+            copies(guccibot_homes::Change::copy(text)?);
             Ok(())
         });
         let hear = move |change| {
@@ -63,9 +63,11 @@ impl guccibot_homes::Seat for Seat {
         serde_json::to_value(Seat::view(self)).expect("a view is JSON")
     }
 
-    fn act(&self, act: Value) -> Outcome<()> {
-        Seat::act(self, given(act)?);
-        Ok(())
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome<()>> {
+        match given(act) {
+            Ok(act) => self.act_and_tell(act).boxed(),
+            Err(why) => ready(Err(why)).boxed(),
+        }
     }
 
     fn ask(&self, what: &str, with: Value) -> BoxFuture<'static, Outcome> {

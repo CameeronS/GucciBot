@@ -65,9 +65,8 @@ impl guccibot_homes::Seat for Sitting {
         json!(self.seat.view())
     }
 
-    fn act(&self, act: Value) -> Outcome<()> {
-        self.seat.act(serde_json::from_value(act).map_err(|error| error.to_string())?);
-        Ok(())
+    fn act(&self, act: Value) -> BoxFuture<'static, Outcome<()>> {
+        guccibot_homes::Seat::act(&self.seat, act)
     }
 
     fn ask(&self, _: &str, _: Value) -> BoxFuture<'static, Outcome> {
@@ -90,7 +89,7 @@ impl guccibot_homes::Seat for Sitting {
         }));
         Some(Box::new(move |word: Value| {
             to_home.lock().unwrap().push((Way::ToHome, word.clone(), Instant::now()));
-            hears(word);
+            hears(word)
         }))
     }
 }
@@ -546,8 +545,7 @@ async fn a_call_from_there_goes_on_for_several_turns() {
     pc.hears("Fine, thanks.").await;
     shared.listens(&pc).await;
     // Typed words get a spoken answer too, and a cough none at all.
-    pc.does(json!({"do": "type", "bot": "first", "text": "Got to go"})).await;
-    pc.does(json!({"do": "submit", "bot": "first"})).await;
+    pc.does(json!({"do": "submit", "bot": "first", "text": "Got to go", "revision": 0})).await;
     pc.hears("Bye for now.").await;
     shared.listens(&pc).await;
     pc.pretend.say_as("Ahem", NEAR, COUGH);
@@ -828,8 +826,7 @@ async fn without_a_microphone_there_they_only_type() {
     deaf.join(&shared).await;
     shared.can_talk(&deaf, false).await;
     deaf.act("talk").await;
-    deaf.does(json!({"do": "type", "bot": "first", "text": "Hello"})).await;
-    deaf.does(json!({"do": "submit", "bot": "first"})).await;
+    deaf.does(json!({"do": "submit", "bot": "first", "text": "Hello", "revision": 0})).await;
     deaf.see("the answer", |view| lines(view) == ["Hello", "Okay."]).await;
     assert_eq!(deaf.pretend.microphone(), None);
 }
@@ -881,6 +878,41 @@ async fn five_quiet_minutes_end_a_call_there() {
 }
 
 // MARK: A lost link
+
+/// The user presses Stop just before the link breaks, so it only gets there once another reply is going on.
+#[tokio::test]
+async fn a_stop_that_comes_late_leaves_the_next_reply_alone() {
+    let shared = Shared::start(|_, _| running("One. Two.\n")).await;
+    let pc = shared.pc().await;
+    let stop =
+        |view: &Value| pc.homes.command("act", json!({"act": {"do": "stop", "bot": view["current"], "turn": view["turn"]}}));
+    shared.submit("Count to ten");
+    let first = pc.see("the first reply", |view| last_line(view) == "One. Two.").await;
+    shared.wire.turn(Mood::Silent);
+    let late = stop(&first);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    shared.answer(|_, _| done("One. Two. Three."));
+    shared.wait("the end of the first", View::can_submit).await;
+    shared.answer(|_, _| running("Red. Blue.\n"));
+    shared.submit("Name some colors");
+    shared.wait("the second reply", |view| last(view) == "Red. Blue.").await;
+    shared.wire.turn(Mood::Broken);
+    pc.until("the lost link", || pc.homes.state()["list"][0]["standing"]["is"] != "connected").await;
+    shared.wire.turn(Mood::Works);
+    pc.homes.wake();
+    assert_eq!(late.await, Ok(Value::Null));
+    let second = pc.see("the second reply there", |view| last_line(view) == "Red. Blue.").await;
+    assert_eq!((shared.now().await.phase, &second["phase"]["is"]), (Phase::Thinking, &json!("thinking")));
+    assert_ne!(first["turn"], second["turn"]);
+
+    stop(&second).await.unwrap();
+    pc.see("the end of the second", |view| view["phase"]["is"] == "ready").await;
+    // Nothing goes on that this could be for.
+    stop(&second).await.unwrap();
+    shared.answer(|_, _| done("Okay."));
+    assert_eq!(last(&shared.say("Never mind").await), "Okay.");
+}
 
 /// The link breaks now. Nothing is left of it on either side, and it all works again once there's another one.
 async fn breaks(shared: &Shared, pc: &Pc) {
@@ -1229,7 +1261,7 @@ async fn words_that_come_all_at_once_count_as_if_they_had_not() {
     let said = Arc::<Mutex<Vec<Value>>>::default();
     let to_said = said.clone();
     let hears = seat.speech(Arc::new(move |word| to_said.lock().unwrap().push(word)));
-    let tell = |words: Value| words.as_array().unwrap().iter().for_each(|word| hears(word.clone()));
+    let tell = |words: Value| assert!(words.as_array().unwrap().iter().all(|word| hears(word.clone())));
     let sentences =
         || said.lock().unwrap().iter().filter_map(|word| Some(word["say"]["words"].as_str()?.into())).collect::<Vec<String>>();
     tell(json!([{"voice": null}, {"microphone": true}, {"ears": null}, {"ready": []}, {"began": {"take": 1, "to": "call"}}]));
@@ -1257,6 +1289,7 @@ async fn words_that_come_all_at_once_count_as_if_they_had_not() {
     tell(json!([spoken(count), {"aside": [1, "Yes."]}]));
     world.until("the answer", || sentences().len() > count).await;
     assert_eq!(sentences()[count..], ["Okay, deleting Zebra."]);
+    assert!(!hears(json!("a".repeat(crate::bot::MOST_UNHEARD))), "far more than anyone says");
 }
 
 /// The home and the device could be of different ages, and these are what they agree on.

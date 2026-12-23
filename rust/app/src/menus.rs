@@ -24,6 +24,8 @@ enum Item {
     Line,
     /// What to do, its name and whether it's possible now.
     Do(&'static str, String, bool),
+    /// Its name and the act, which says what it stops. That can be over once the user gets to it.
+    Stop(&'static str, Value),
     /// Something to pick, and whether it's the current one.
     Pick(String, String, bool),
     /// The bots to switch to: ID, name and whether it's the current one.
@@ -61,7 +63,7 @@ fn items(view: &Shown) -> Vec<Item> {
         items.push(item("microphone", "Microphone Settings…"));
     }
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
-        items.push(item("stop", "Stop"));
+        items.push(Item::Stop("Stop", stop(view)));
     }
     items.extend([Item::Line, item("settings", "Settings…"), item("quit", QUIT)]);
     items
@@ -74,6 +76,7 @@ fn menu(app: &AppHandle, items: &[Item]) -> tauri::Result<Menu<Wry>> {
             Item::Status(text) => menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?,
             Item::Line => menu.append(&PredefinedMenuItem::separator(app)?)?,
             Item::Do(id, name, on) => menu.append(&MenuItem::with_id(app, id, name, *on, None::<&str>)?)?,
+            Item::Stop(name, act) => menu.append(&MenuItem::with_id(app, format!("stop:{act}"), name, true, None::<&str>)?)?,
             Item::Pick(id, name, is_current) => {
                 menu.append(&CheckMenuItem::with_id(app, id, name, true, *is_current, None::<&str>)?)?
             }
@@ -122,7 +125,7 @@ fn people(view: &Shown) -> Vec<Item> {
 fn bar_items(view: &Shown) -> Vec<Item> {
     let mut items = vec![Item::Do("open", "Open Chat".into(), true)];
     if matches!(view.phase, Phase::Thinking | Phase::Speaking) {
-        items.insert(0, Item::Do("stop", "Stop Reply".into(), true));
+        items.insert(0, Item::Stop("Stop Reply", stop(view)));
     }
     // The bar is what stops a dictation or a recording.
     if !view.phase.is_dictating() && !view.is_recording {
@@ -200,7 +203,6 @@ pub fn choose(app: &AppHandle, id: &str) {
         "cancelDictation" => bots.voice("cancelDictation"),
         "mute" => bots.voice("toggleMute"),
         "hangUp" => bots.voice("hangUp"),
-        "stop" => bots.does(stop()),
         "hideBar" => windows::close_bar(app),
         _ => {
             if let Some(id) = id.strip_prefix("bot:") {
@@ -209,6 +211,8 @@ pub fn choose(app: &AppHandle, id: &str) {
                 _ = show(app, &bots.shown(), true);
             } else if let Some(thread) = id.strip_prefix("talk:").and_then(|it| serde_json::from_str(it).ok()) {
                 bots.does(talk_to(thread));
+            } else if let Some(act) = id.strip_prefix("stop:").and_then(|it| serde_json::from_str(it).ok()) {
+                bots.does(act);
             }
         }
     }
@@ -216,8 +220,8 @@ pub fn choose(app: &AppHandle, id: &str) {
 
 // As the pages send them, since the bots may live on another computer.
 
-fn stop() -> Value {
-    json!({"do": "stop"})
+fn stop(view: &Shown) -> Value {
+    json!({"do": "stop", "bot": view.bot().map(|bot| &bot.id), "turn": view.turn})
 }
 
 fn put_through(id: &str) -> Value {
@@ -364,6 +368,7 @@ fn as_text(items: Vec<Item>) -> String {
         Item::Pick(_, name, on) => format!("{}{name}", if on { "✓" } else { "" }),
         Item::Do(_, name, true) => name,
         Item::Do(_, name, false) => format!("[{name}]"),
+        Item::Stop(name, _) => name.into(),
         Item::Bots(bots, _) => {
             bots.into_iter().map(|(_, name, on)| if on { format!("✓{name}") } else { name }).collect::<Vec<_>>().join("/")
         }
@@ -405,10 +410,17 @@ mod tests {
     #[test]
     fn what_the_menus_send_is_what_the_bots_know() {
         let thread = ThreadRef { id: "a".into(), environment: None };
-        let sent = [stop(), put_through("max"), talk_to(None), talk_to(Some(thread.clone()))];
+        let mut shown = view("talking");
+        shown.turn = Some(7);
+        let sent = [stop(&shown), put_through("max"), talk_to(None), talk_to(Some(thread.clone()))];
         let acts = sent.map(|act| serde_json::from_value::<Act>(act).unwrap());
-        let known =
-            [Act::Stop, Act::PutThrough { id: "max".into() }, Act::TalkTo { thread: None }, Act::TalkTo { thread: Some(thread) }];
+        let bot = shown.bot().unwrap().id.clone();
+        let known = [
+            Act::Stop { bot, turn: Some(7) },
+            Act::PutThrough { id: "max".into() },
+            Act::TalkTo { thread: None },
+            Act::TalkTo { thread: Some(thread) },
+        ];
         assert_eq!(acts, known);
     }
 

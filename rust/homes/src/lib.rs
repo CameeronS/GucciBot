@@ -7,6 +7,7 @@
 
 mod carry;
 mod engine;
+mod fit;
 mod here;
 mod homes;
 mod host;
@@ -24,5 +25,6 @@ pub use here::{Here, Knock, Machine, ShownInvite};
 pub use homes::{Current, Homes, HomesSetup, Told};
 pub use host::{Host, HostSetup};
 pub use kept::{HomesFile, HomesSecrets, HostFile, HostSecrets, Move, Save};
+pub use say::ELSEWHERE;
 pub use table::{Asking, Gap, TABLE, Way, way};
 pub use words::VERSION;

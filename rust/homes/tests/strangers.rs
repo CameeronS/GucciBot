@@ -15,6 +15,7 @@ use tokio::time::sleep;
 /// A device that says whatever the test wants.
 struct Raw {
     link: Link,
+    who: (Keys, Me, KnownHome),
     _device: Device,
 }
 
@@ -23,8 +24,13 @@ impl Raw {
         let (keys, me) = (Keys::new(), Me { name: "Stranger".into(), platform: Platform::Linux });
         let ticket = host.link().await.parse().unwrap();
         let known = soon(join(&keys, &me, &ticket, None)).await.unwrap();
+        Self::start((keys, me, known)).await
+    }
+
+    async fn start(who: (Keys, Me, KnownHome)) -> Self {
+        let (keys, me, known) = who.clone();
         let device = Device::start(keys, me, known, |_: &KnownHome| Ok(()));
-        Self { link: soon(device.next()).await.unwrap(), _device: device }
+        Self { link: soon(device.next()).await.unwrap(), who, _device: device }
     }
 
     async fn say(&self, word: Value) {
@@ -32,9 +38,13 @@ impl Raw {
     }
 
     async fn hello(&self) {
+        self.greet(false).await;
+    }
+
+    async fn greet(&self, knows: bool) {
         self.say(json!({"hello": {"version": 1, "app": "0.9.9", "name": "Stranger", "platform": "linux", "run": 5}})).await;
         let welcome = self.hear("welcome").await;
-        assert_eq!(welcome, json!({"version": 1, "home": "Mac mini", "knows": false}));
+        assert_eq!(welcome, json!({"version": 1, "home": "Mac mini", "knows": knows}));
     }
 
     /// The next frame of this kind.
@@ -163,6 +173,89 @@ async fn a_device_that_doesnt_say_what_it_has_gets_only_a_few_views() {
     }
 }
 
+// MARK: Too much
+
+const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
+
+/// Such a device can also just be slow. All it asked for is there once it takes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_takes_nothing_only_holds_up_itself() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    host.bots.give("image", "big", &vec![7; 8_000_000]);
+    for id in 1..=20 {
+        raw.say(json!({"ask": {"id": id, "what": "image", "with": {"id": "big"}}})).await;
+    }
+    sleep(Duration::from_secs(2)).await;
+    let asked = host.bots.count("image");
+    assert!((1..10).contains(&asked), "the home had {asked} pictures ready for it");
+    let device = TestHomes::joined("Test PC", &host).await;
+    device.done("bot_notes", json!({})).await;
+
+    // It goes on when the device takes some.
+    let mut got = 0;
+    while got < 3 {
+        if let Some(Frame::Bytes { id, data, .. }) = soon(raw.link.receive()).await {
+            got += 1;
+            assert_eq!((id, data.len()), (got, 8_000_000));
+        }
+    }
+    eventually(|| host.bots.count("image") > asked).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_heard_on_a_better_link_while_the_last_one_is_stuck() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let stuck = Raw::join(&host).await;
+    stuck.hello().await;
+    host.bots.give("image", "big", &vec![7; 15_000_000]);
+    for id in 1..=9 {
+        stuck.say(json!({"ask": {"id": id, "what": "image", "with": {"id": "big"}}})).await;
+    }
+    sleep(Duration::from_secs(1)).await;
+    assert!(host.bots.count("image") < 9);
+    Raw::start(stuck.who.clone()).await.greet(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_has_only_so_much_going_on_at_once() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    let value = "a".repeat(12_000_000);
+    for id in 1..=6 {
+        raw.say(json!({"ask": {"id": id, "what": "save_secret", "with": {"value": value}}})).await;
+    }
+    for id in [5, 6] {
+        assert_eq!(raw.hear("answer").await, json!({"id": id, "ok": null, "problem": TOO_MUCH}));
+    }
+    assert_eq!(host.bots.count("save_secret"), 4);
+    host.bots.open_gate();
+    for _ in 1..=4 {
+        assert_eq!(raw.hear("answer").await["ok"], "done");
+    }
+    assert_eq!(raw.ask(json!({"ask": {"id": 7, "what": "save_secret", "with": {"value": value}}})).await["ok"], "done");
+}
+
+/// What the bots haven't got to yet counts too, however small it is.
+#[tokio::test]
+async fn bots_that_are_busy_dont_collect_what_a_device_wants() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    for id in 1..=70 {
+        raw.say(json!({"act": {"id": id, "with": {"do": "resumeQueue", "bot": "first"}}})).await;
+    }
+    for id in 65..=70 {
+        assert_eq!(raw.hear("answer").await, json!({"id": id, "ok": null, "problem": TOO_MUCH}));
+    }
+    host.bots.open_gate();
+    for _ in 1..=64 {
+        assert_eq!(raw.hear("answer").await["problem"], Value::Null);
+    }
+}
+
 // MARK: Talking
 
 #[tokio::test]
@@ -192,6 +285,11 @@ async fn a_talk_with_something_missing_is_over() {
     raw.say(json!({"over": 3})).await;
     raw.say(json!({"over": 4})).await;
     host.bots.talk().until(&json!(["begins", "a", "ends", "begins", "ends", "begins", "b", "ends"])).await;
+
+    // The bots don't take this one, so nothing after it counts.
+    say(5, 0, Value::Null).await;
+    say(5, 1, TOO_MANY_WORDS.into()).await;
+    assert_eq!(raw.hear("over").await, 5);
 }
 
 #[tokio::test]

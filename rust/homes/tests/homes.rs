@@ -10,7 +10,10 @@ use guccibot_homes::{
 };
 use help::*;
 use serde_json::{Value, json};
-use tokio::time::{Instant, sleep};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    time::{Instant, sleep},
+};
 
 /// A home that devices reach by way of a wire, which can be broken.
 async fn behind_a_wire() -> (TestHost, Wire, Listen) {
@@ -128,6 +131,34 @@ async fn goes_between_this_computer_and_another_home() {
     assert!(device.command("use_home", json!({"id": other.id()})).await.is_err());
 }
 
+/// The first bot has the same id in every home, so the wrong one would do it.
+#[tokio::test]
+async fn what_the_user_did_in_one_home_never_goes_to_another() {
+    let (one, two) = (TestHost::start(on_loopback(), None).await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::joined("Test PC", &one).await;
+    device.join(&two).await;
+    let submit = |at: &str| json!({"at": at, "act": {"do": "submit", "text": "Hello"}});
+    let notes = |at: &str| json!({"at": at, "bot": "first"});
+    let picture = |at: &str| device.homes.give("paste_image", json!({"at": at}), File::new("soup.png", vec![1]));
+    let elsewhere = Err("You just went to other bots. Try again.".into());
+    for at in [one.id(), "this".into()] {
+        assert_eq!(device.command("act", submit(&at)).await, elsewhere);
+        assert_eq!(device.command("bot_notes", notes(&at)).await, elsewhere);
+        assert_eq!(soon(picture(&at)).await, elsewhere);
+    }
+    device.done("act", submit(&two.id())).await;
+    device.done("bot_notes", notes(&two.id())).await;
+    soon(picture(&two.id())).await.unwrap();
+    // It goes to the home it was meant for, also when the user leaves right after.
+    let last = device.homes.command("act", submit(&two.id()));
+    device.done("use_home", json!({"id": one.id()})).await;
+    assert_eq!(soon(last).await, Ok(Value::Null));
+    assert_eq!((one.bots.count("submit"), one.bots.count("bot_notes"), one.bots.count("paste_image")), (0, 0, 0));
+    assert_eq!((two.bots.count("submit"), two.bots.count("bot_notes"), two.bots.count("paste_image")), (2, 1, 1));
+    // The home has no use for where it is.
+    assert!(two.bots.done().iter().all(|done| done["with"]["at"].is_null() && done["at"].is_null()));
+}
+
 #[tokio::test]
 async fn a_device_comes_back_after_a_restart() {
     let host = TestHost::start(on_loopback(), None).await;
@@ -237,9 +268,8 @@ async fn a_slow_device_gets_the_newest_view_and_not_all_of_them() {
     assert!(stopped.elapsed() < Duration::from_secs(5), "the last one took {:?}", stopped.elapsed());
 }
 
-/// Lets so many bytes through each second.
+/// Lets so many bytes through each second, each way.
 async fn slow_wire(target: std::net::SocketAddr, speed: usize) -> std::net::SocketAddr {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -247,23 +277,23 @@ async fn slow_wire(target: std::net::SocketAddr, speed: usize) -> std::net::Sock
             tokio::spawn(async move {
                 let Ok(mut far) = tokio::net::TcpStream::connect(target).await else { return };
                 let ((mut near_in, mut near_out), (mut far_in, mut far_out)) = (near.split(), far.split());
-                let back = async {
-                    let mut bytes = vec![0; speed / 100];
-                    while let Ok(length @ 1..) = far_in.read(&mut bytes).await {
-                        if near_out.write_all(&bytes[..length]).await.is_err() {
-                            return;
-                        }
-                        sleep(Duration::from_secs_f64(length as f64 / speed as f64)).await;
-                    }
-                };
-                tokio::select! {
-                    _ = tokio::io::copy(&mut near_in, &mut far_out) => {}
-                    () = back => {}
-                }
+                let there = slowly(&mut near_in, &mut far_out, speed);
+                let back = slowly(&mut far_in, &mut near_out, speed);
+                tokio::select! { () = there => {}, () = back => {} }
             });
         }
     });
     address
+}
+
+async fn slowly(from: &mut (impl AsyncRead + Unpin), to: &mut (impl AsyncWrite + Unpin), speed: usize) {
+    let mut bytes = vec![0; speed / 100];
+    while let Ok(length @ 1..) = from.read(&mut bytes).await {
+        if to.write_all(&bytes[..length]).await.is_err() {
+            return;
+        }
+        sleep(Duration::from_secs_f64(length as f64 / speed as f64)).await;
+    }
 }
 
 #[tokio::test]
@@ -342,6 +372,88 @@ async fn pictures_go_both_ways_and_are_kept_while_they_show() {
     let huge = File::new("huge.png", vec![0; 17_000_000]);
     assert!(device.homes.give("paste_image", json!({}), huge).await.unwrap_err().contains("too big"));
     assert!(device.homes.give("save_secret", json!({}), File::new("a", vec![])).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_too_long_to_send_says_so_at_once() {
+    let (host, wire, _) = behind_a_wire().await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    device.act(json!({"do": "type", "text": "Short"})).await.unwrap();
+    let too_long = json!({"do": "type", "text": "word ".repeat(3_500_000)});
+    let says = Err("That’s too long to send. Make it shorter and try again.".into());
+    assert_eq!(device.act(too_long.clone()).await, says);
+    assert_eq!(device.command("bot_notes", too_long.clone()).await, says);
+    device.act(json!({"do": "submit", "text": "Another one"})).await.unwrap();
+    assert_eq!((host.bots.count("type"), host.bots.count("submit"), host.bots.count("bot_notes")), (1, 1, 0));
+
+    wire.turn(Mood::Broken);
+    device.until(|homes| homes["list"][0]["standing"]["is"] != "connected").await;
+    let began = Instant::now();
+    assert_eq!(device.act(too_long).await, says);
+    assert!(began.elapsed() < Duration::from_secs(3), "it doesn't wait for the home: {:?}", began.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_that_is_too_big_shows_what_fits() {
+    let host = TestHost::start(on_loopback(), None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let line = |text: &str| json!({"text": text, "images": []});
+    let (long, longer) = ("word ".repeat(1_900_000), "word ".repeat(2_000_000));
+    host.bots.show("lines", json!([line("Hello"), line(&long), line(&longer)]));
+    let view = device.until_view(|view| view["lines"][2].is_object()).await;
+    let text = |n: usize| view["lines"][n]["text"].as_str().unwrap();
+    assert_eq!(text(0), "Hello");
+    for n in [1, 2] {
+        assert!(text(n).starts_with("word word ") && text(n).len() > 10_000, "{}", text(n).len());
+        assert!(text(n).ends_with("\n\n(The rest is too long to show on this device.)"));
+    }
+    // And it goes on from there.
+    host.bots.show("lines", json!([line("Hello"), line(&long), line(&longer), line("What was that?")]));
+    let next = device.until_view(|view| view["lines"][3]["text"] == "What was that?").await;
+    assert_eq!(next["lines"][1], view["lines"][1]);
+    host.bots.show("lines", json!([line("Hello"), line(&long)]));
+    let whole = device.until_view(|view| view["lines"][2].is_null()).await;
+    assert_eq!(whole["lines"][1]["text"], long);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fast_typing_on_a_slow_link_sends_the_last_edit_and_not_all_of_them() {
+    let address = free_address().await;
+    let slow = slow_wire(address, 2_000_000).await;
+    let host = TestHost::start(Listen::At { address, told: vec![slow] }, None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let draft = |n: usize| format!("{}{n}", "word ".repeat(40_000));
+    let does = |act: Value| device.homes.command("act", json!({"act": act}));
+    let types = |n: usize| does(json!({"do": "type", "bot": "max", "text": draft(n)}));
+    let mut all: Vec<_> = (0..100).map(types).collect();
+    // What comes after an edit still finds it there.
+    all.push(does(json!({"do": "rename", "id": "max", "name": "Maxim"})));
+    all.extend((100..200).map(types));
+    all.push(does(json!({"do": "submit", "bot": "max", "text": draft(200)})));
+    // All of them would take 20 seconds.
+    within(SOON, futures_util::future::join_all(all)).await.into_iter().for_each(|done| assert_eq!(done, Ok(Value::Null)));
+    let done: Vec<_> = host.bots.done().iter().map(|act| (act["do"].clone(), act["text"].clone())).collect();
+    assert!(done.len() < 12, "{} acts", done.len());
+    let renamed = done.iter().position(|(what, _)| what == "rename").unwrap();
+    assert!(done[renamed - 1] == (json!("type"), json!(draft(99))), "the last edit before it is there");
+    assert!(*done.last().unwrap() == (json!("submit"), json!(draft(200))), "and nothing comes after the message");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_doesnt_fit_any_more_says_so() {
+    let address = free_address().await;
+    let slow = slow_wire(address, 15_000_000).await;
+    let host = TestHost::start(Listen::At { address, told: vec![slow] }, None).await;
+    let device = TestHomes::joined("Test PC", &host).await;
+    let give = |n: usize| {
+        let file = File::new(&format!("{n}.png"), vec![7; 14_000_000]);
+        device.homes.give("paste_image", json!({}), file)
+    };
+    let given = futures_util::future::join_all((0..5).map(give));
+    let given = within(SOON * 3, given).await;
+    let too_much = Err("That’s too much at once. Wait a moment and try again.".into());
+    assert_eq!(given[..], [Ok(json!("0.png")), Ok(json!("1.png")), Ok(json!("2.png")), too_much.clone(), too_much]);
+    assert_eq!(within(SOON * 3, give(5)).await, Ok(json!("5.png")));
 }
 
 // MARK: Gaps

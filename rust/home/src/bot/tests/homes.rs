@@ -162,8 +162,7 @@ async fn a_joined_device_can_do_everything_on_the_list() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_same_chat_is_on_both_and_only_the_device_that_asked_gets_a_copy() {
     let joined = Joined::new(|_, message| done(if message.starts_with("Hi") { "Hello you." } else { "Okay." })).await;
-    joined.does(json!({"do": "type", "bot": "first", "text": "Hi there"})).await;
-    joined.does(json!({"do": "submit", "bot": "first"})).await;
+    joined.does(json!({"do": "submit", "bot": "first", "text": "Hi there", "revision": 0})).await;
     let view = joined.shows("the answer", |view| view["lines"][1]["text"] == "Hello you.").await;
     let desk = joined.world.wait("the answer at the desk", |view| last(view) == "Hello you.").await;
     assert_eq!(view["lines"], json!(desk)["lines"]);

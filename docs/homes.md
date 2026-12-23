@@ -212,19 +212,40 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
 - **What a device can ask for** is one table in code, `TABLE` in `rust/homes/src/table.rs`. A home refuses the rest before
   the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
   the app and what the pages call, so a new command fails the test until someone decides where it goes.
-- A picture or file can have 15 MB.
+- **`turn`** in a view is the number of what the bot does now, or of what goes on at this device alone, such as a voice
+  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`,
+  `steer { bot, id, turn }` for a message that waits, and `submit` for one that's to go into the reply. It can arrive a turn
+  too late, after the link broke. The home then leaves the other turn alone, and the message waits for its turn like any
+  other.
+- **`submit { bot, text, revision, turn }`** carries the message itself. The home can lack the user's last edit, and never
+  sends an older draft in its place. `revision` is that of the draft in the view that the user saw. Once the draft has
+  another one, the message has gone out already, so pressing Enter twice on a slow link sends it once.
+- **A frame can have 16 MB**, and a picture or file 15 MB. What's bigger fails at once with a sentence, also while the
+  home is out of reach. So does an answer of the home, and `exportBundle`. A view that's too big has only the start of its
+  longest texts, each with a sentence that says so. The draft in it is whole or empty, and then `draft.problem` says why.
+- **Only so much waits**, on both sides, however slow the link is or whatever the other side does:
+  - A device has up to 48 MB of acts, asks and files open. What doesn't fit any more fails at once with "That's too much at
+    once. Wait a moment and try again.". The home counts the same for itself, and does up to 64 things for a device at
+    once. An act counts until the bots have done it.
+  - While the home has yet to answer an edit of a draft, only the last one after it waits, and a newer one takes its
+    place. The older one is answered as if it had arrived. Whatever else the user does goes after the last edit.
+  - The home doesn't listen on a link while more than 32 MB wait for it, and sends no views then. It hangs up at 80 MB. The
+    device connects again, and gets what it missed as after any lost connection.
+  - A device has up to 3 links at a time. The oldest ends when it opens another.
+  - Of the answers that may have to be given again, the home keeps the last 256, and up to 16 MB of them.
 
 #### When the connection breaks
 
 `run` is a random number for as long as the device's app runs, and it counts its acts, asks and files in one row from
-there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. After a
-restart it doesn't remember (`knows` is `false`).
+there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. When it
+doesn't have that answer any more, the device gets the sentence that says to look whether it worked. After a restart it
+doesn't remember (`knows` is `false`).
 
 | What | While the home is out of reach | Sent, but no answer came |
 | --- | --- | --- |
 | Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done | The same answer after connecting again. If the home restarted, or it takes over 10 seconds, it fails with a sentence that says to look whether it worked |
 | Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
-| `stop` | Fails at once: later it could stop another reply | As the first |
+| `stop` | Fails at once: later there's nothing left to stop | As the first. The reply it was for can be over by then, and it does nothing to another |
 | `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |
 | Acts to talk, such as `startCall` | Fails at once, and the microphone stays closed | They have no answer from the home. The call or recording ends on both sides |
 
@@ -273,6 +294,7 @@ pub trait Talk {
     fn act(&self, act: Value) -> Outcome<()>;    // one of the acts above
 }
 /// What the engine's `Seat` has for it. `None` where the bots can't talk.
+/// What it returns takes the device's messages. When it doesn't take one, the talk is over.
 fn speech(&self, say: Say) -> Option<Hears>;
 ```
 
@@ -283,7 +305,7 @@ the home's arrives, the acts fail with a sentence.
 When the device moves to another link, messages can come on both for a while, so each side puts them back in order. After
 each `hello` in a talk both send an empty message, which shows a gap if there is one. A message is lost when an earlier
 one is missing and no older link is left that could bring it. Whoever finds that says `over`, and the device begins
-another talk. A talk also ends when the device loses its last link, goes to another home or restarts. When a talk ends,
+another talk. The home does the same when more than 4 MB of words wait for the bots, which nobody can say. A talk also ends when the device loses its last link, goes to another home or restarts. When a talk ends,
 so do the call, the recording and what's being said, on both sides. The device shows the last view without them until the
 home sends another. A link that breaks is noticed at once, and one that goes silent within 18 seconds.
 
@@ -325,7 +347,8 @@ What the home says:
 
 - `rust/app/src/bots.rs` is the only place that knows which home is in use. The pages' commands, the menus, the tray, the
   windows, notifications and pictures all go through it. It answers what's this computer's own itself and sends the rest
-  to the home by `TABLE`.
+  to the home by `TABLE`. It compares the page's `at` with the home in use, once for all of them, and `Homes` does so again
+  when it sends something, as the user can go elsewhere in between.
 - This computer's own bots go on with their rounds and answers while the windows show another home.
 - The computer only listens for devices once the user shares it. On Windows the firewall asks then, and the page says so
   before. A computer that was shared listens again when the app starts.
@@ -468,9 +491,15 @@ What the page counts on:
 - **`isThis`** marks the device itself in the `devices` of a home it joined, so the page warns before the user removes it.
 - **`view` can be `null`.** The command `view` answers `null` while the device has nothing from the current home yet, and
   the page says which home it's waiting for. The page asks for `view` again each time `current` changes.
+- **`at` says whose bots.** Each view has the home it's from as `at`, the same as `current`. The page sends that back as
+  `at` with every command: the home the user saw when they did it. The first bot has the same id on every computer, so an
+  act that came too late would find one everywhere. The app does nothing with an act, a question or a file for the bots of
+  another home than the one in use, or without `at`, and says so to the user.
 - **`connected` comes last.** It's only told after the `view` that the home sent on this connection. The page then sends
   the draft that was typed meanwhile, as `type`, and the message that waited, as `submit`. A home that started again isn't
   ready at once, so the message goes on waiting until the view says `canSubmit`.
+- **What waits belongs to one bot in one home.** The page keeps what was typed and what waits by both. It outlives a look at
+  another bot or another home, and only goes out while the page shows that chat again and the home can take it.
 - **A server that nobody has set up** has the phase `choosing`. The page then asks for the provider on the first device that
   joins, also when that device was at its own first start.
 - **`refused`** can say what helps: `{ "is": "refused", "why": "…", "fix": "join" }`, or `"updateHere"` or `"updateHome"`
