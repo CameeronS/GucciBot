@@ -56,6 +56,11 @@ fn yes() -> bool {
     true
 }
 
+/// One that's never the same as another.
+pub fn random_number() -> u64 {
+    getrandom::u64().expect("the system has random numbers")
+}
+
 /// The name in front of a file's bytes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Given {
@@ -84,9 +89,10 @@ pub enum FromHome {
 pub struct Welcome {
     pub version: u32,
     pub home: String,
-    /// Whether it still knows what this run of the device sent before. After a restart it doesn't.
-    #[serde(default)]
-    pub knows: bool,
+    /// Where it writes down what this run of the device sends. In another one than before, nothing of that is known. A home
+    /// that doesn't say which gets the same doubt.
+    #[serde(default = "random_number")]
+    pub ledger: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

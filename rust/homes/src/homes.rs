@@ -26,7 +26,7 @@ use crate::{
     kept::{HomesFile, HomesSecrets, Kept, Save},
     say,
     table::{Asking, Gap, Way, way},
-    words::{Hello, VERSION},
+    words::{Hello, VERSION, random_number},
 };
 
 /// So many pictures are on their way at once. The views wait behind them.
@@ -273,8 +273,14 @@ impl Inside {
     fn visit(&self, state: &mut State, home: KnownHome) {
         let (id, me, number) = (home.card.id, self.me(), state.next());
         let sits = state.current == Current::Home(id);
-        let hello =
-            Hello { version: VERSION, app: self.app.clone(), name: me.name.clone(), platform: me.platform, run: run(), sits };
+        let hello = Hello {
+            version: VERSION,
+            app: self.app.clone(),
+            name: me.name.clone(),
+            platform: me.platform,
+            run: random_number(),
+            sits,
+        };
         let homes = self.this.clone();
         let save = move |home: &KnownHome| homes.upgrade().map_or(Ok(()), |homes| homes.learn(home));
         let device = Device::start(self.secrets.get().keys, me, home.clone(), save);
@@ -643,11 +649,6 @@ impl Inside {
 /// Which home this is for. The home itself has no use for that.
 fn take_at(with: &mut Value) -> Option<Value> {
     with.as_object_mut()?.remove("at")
-}
-
-/// A number for this visit, so the home can tell it from the one before.
-fn run() -> u64 {
-    getrandom::u64().expect("the system has random numbers")
 }
 
 async fn follow_host(homes: Weak<Inside>, host: Host) {

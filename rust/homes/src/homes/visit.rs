@@ -111,6 +111,8 @@ pub struct Visit {
     older: BTreeSet<u64>,
     /// Whether the home said welcome on this line.
     is_welcome: bool,
+    /// Where the home writes down what it gets from here, as its last welcome said.
+    ledger: Option<u64>,
     /// How the page is told that it's connected. It stays through a move from one line to another.
     connected: Option<Standing>,
     /// Another version is there, or the home doesn't want this device.
@@ -127,10 +129,26 @@ struct Request {
     /// Whether it may be done twice.
     is_safe: bool,
     answer: oneshot::Sender<Outcome<Reply>>,
+    /// The home's ledger when the user wanted it. It's never sent to a home with another one.
+    ledger: Option<u64>,
     /// The line it was sent on last.
     sent: Option<u64>,
     /// When to give up on it, while the home is out of reach.
     until: Option<Instant>,
+}
+
+impl Request {
+    /// Whether nobody here can tell if it was done.
+    fn is_unsure(&self) -> bool {
+        self.sent.is_some() && !self.is_safe
+    }
+}
+
+/// The app quits, or connects to this home anew.
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.give_up_on(|_| true);
+    }
 }
 
 /// What the device's sound says, with the number of the talk.
@@ -156,6 +174,7 @@ impl Visit {
             line: None,
             older: BTreeSet::new(),
             is_welcome: false,
+            ledger: None,
             connected: None,
             refused: None,
             view: None,
@@ -319,15 +338,17 @@ impl Visit {
         } else {
             (say::update_home(&self.name()), Fix::UpdateHome)
         };
+        self.give_up_on(Request::is_unsure);
         self.fail_all(&why);
         self.refused = Some(Standing::Refused { why, fix: Some(fix) });
     }
 
     fn enter(&mut self, welcome: &Welcome, say: &Said) {
-        (self.is_welcome, self.refused) = (true, None);
-        if !welcome.knows {
-            self.doubt_what_was_sent();
-        }
+        (self.is_welcome, self.refused, self.ledger) = (true, None, Some(welcome.ledger));
+        // The home started anew. It may have done what was sent before that, and would do it again. What wasn't sent is about
+        // what the user saw then, such as a draft or a turn that isn't there any more.
+        let is_known = |request: &Request| request.is_safe || request.ledger.is_none_or(|ledger| ledger == welcome.ledger);
+        self.give_up_on(|request| !is_known(request));
         self.send_waiting(true);
         // These come last, as the home takes the numbers in their order.
         self.latest.clone().into_iter().for_each(|act| self.send_latest(act));
@@ -336,14 +357,6 @@ impl Visit {
         } else {
             self.connect();
         }
-    }
-
-    /// The home started anew. It may have done these before that, or not.
-    fn doubt_what_was_sent(&mut self) {
-        let sent = |(_, request): &(&u64, &Request)| request.sent.is_some() && !request.is_safe;
-        let ids: Vec<u64> = self.open.iter().filter(sent).map(|(id, _)| *id).collect();
-        let why = say::unsure(&self.name());
-        ids.into_iter().for_each(|id| self.finish(id, Err(why.clone())));
     }
 
     fn send_latest(&mut self, act: Value) {
@@ -489,7 +502,8 @@ impl Visit {
         }
         self.last = id;
         let until = (!self.is_welcome).then(|| Instant::now() + PATIENCE);
-        self.open.insert(id, Request { frame, edits, is_safe, answer, sent: None, until });
+        let ledger = self.ledger;
+        self.open.insert(id, Request { frame, edits, is_safe, answer, ledger, sent: None, until });
         self.send_waiting(false);
     }
 
@@ -530,7 +544,7 @@ impl Visit {
 
     fn send(&mut self, id: u64) {
         let (Some(line), Some(request)) = (&self.line, self.open.get_mut(&id)) else { return };
-        (request.sent, request.until) = (Some(line.number), None);
+        (request.ledger, request.sent, request.until) = (self.ledger, Some(line.number), None);
         line.send(request.frame.clone());
     }
 
@@ -542,12 +556,19 @@ impl Visit {
 
     fn give_up(&mut self) {
         let now = Instant::now();
-        let over = |(_, request): &(&u64, &Request)| request.until.is_some_and(|until| until <= now);
-        let over: Vec<(u64, bool)> =
-            self.open.iter().filter(over).map(|(id, request)| (*id, request.sent.is_some() && !request.is_safe)).collect();
+        self.give_up_on(|request| request.until.is_some_and(|until| until <= now));
+    }
+
+    /// Says for each of these whether it may have been done.
+    fn give_up_on(&mut self, is_over: impl Fn(&Request) -> bool) {
+        let over: Vec<u64> = self.open.iter().filter(|(_, request)| is_over(request)).map(|(id, _)| *id).collect();
+        if over.is_empty() {
+            return;
+        }
         let name = self.name();
-        for (id, is_unsure) in over {
-            self.finish(id, Err(if is_unsure { say::unsure(&name) } else { say::out_of_reach(&name) }));
+        for request in over.into_iter().filter_map(|id| self.open.remove(&id)) {
+            let why = if request.is_unsure() { say::unsure(&name) } else { say::out_of_reach(&name) };
+            let _ = request.answer.send(Err(why));
         }
     }
 

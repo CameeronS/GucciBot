@@ -529,6 +529,20 @@ async fn the_home_starts_anew_in_the_middle_of_an_ask() {
     device.until_view(|view| view["said"] == "back again").await;
 }
 
+/// This computer has bots of its own too, and gets another name. It then connects to the other homes anew.
+#[tokio::test]
+async fn a_new_name_in_the_middle_of_an_ask_leaves_it_unsure() {
+    let (host, own) = (TestHost::start(on_loopback(), None).await, TestHost::start(on_loopback(), None).await);
+    let device = TestHomes::with("Test PC", Some(own.host.clone()), None, HomesFile::default(), HomesSecrets::default());
+    device.join(&host).await;
+    let change = device.homes.command("save_secret", json!({}));
+    host.bots.until_done("save_secret", 1).await;
+    device.done("rename_here", json!({"name": "Studio"})).await;
+    let why = soon(change).await.unwrap_err();
+    assert_eq!(why, "The connection to Mac mini broke just then. Look whether it worked before you try again.");
+    assert_eq!(host.bots.count("save_secret"), 1);
+}
+
 // MARK: Who may do what
 
 #[tokio::test]

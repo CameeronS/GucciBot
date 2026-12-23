@@ -4,7 +4,10 @@ use std::collections::{BTreeSet, VecDeque};
 
 use guccibot_link::{MOST_IN_A_FRAME, Packed};
 
-use crate::{say, words::Answer};
+use crate::{
+    say,
+    words::{Answer, random_number},
+};
 
 /// Answers that may not have arrived. A device has far fewer things open at once.
 const MOST_KEPT: usize = 256;
@@ -13,6 +16,9 @@ const MOST_BYTES_KEPT: usize = MOST_IN_A_FRAME;
 
 /// A device counts what it sends, and sends in that order. Whatever has a number up to `last` was here before.
 pub struct Ledger {
+    /// Picked at random, so the device can tell this one from any before it. They end with the home, and with each run of the
+    /// device.
+    pub id: u64,
     /// Which run of the device it's about. The next one counts from the start.
     pub run: u64,
     last: u64,
@@ -29,7 +35,7 @@ pub enum Entry {
 
 impl Ledger {
     pub fn new(run: u64) -> Self {
-        Self { run, last: 0, running: BTreeSet::new(), done: VecDeque::new() }
+        Self { id: random_number(), run, last: 0, running: BTreeSet::new(), done: VecDeque::new() }
     }
 
     pub fn begin(&mut self, id: u64) -> Entry {
@@ -73,6 +79,11 @@ mod tests {
         let unsure = Answer::new(2, Err(say::unsure("the other computer"))).pack();
         assert!(matches!(ledger.begin(2), Entry::Done(answer) if answer == unsure));
         assert!(matches!(ledger.begin(4), Entry::New));
+    }
+
+    #[test]
+    fn no_two_are_the_same() {
+        assert_ne!(Ledger::new(1).id, Ledger::new(1).id);
     }
 
     #[test]

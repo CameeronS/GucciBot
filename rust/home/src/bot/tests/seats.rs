@@ -227,6 +227,29 @@ async fn stop_and_send_now_are_only_for_the_turn_they_name() {
     phone.see("the end", |view| view.phase == Phase::Ready).await;
 }
 
+/// A device can have been away for so long that its bots' home started anew, and it still shows the turn from before that.
+#[tokio::test]
+async fn a_turn_from_before_a_restart_is_never_one_after_it() {
+    let mut world = World::start(at_work).await;
+    let mut turns = vec![];
+    for _ in 0..3 {
+        world.submit("First");
+        turns.push(world.see("the reply", |view| last(view) == BUSY.trim() && view.can_steer).await.turn.unwrap());
+        world.open();
+        world.see("the start", |view| view.phase != Phase::Thinking && view.can_submit()).await;
+    }
+    turns.sort_unstable();
+    turns.dedup();
+    assert_eq!(turns.len(), 3, "{turns:?}");
+    // The page is JavaScript, which has no exact numbers above this.
+    assert!(turns.iter().all(|turn| *turn < 1 << 53));
+    let late = |turn: &u64| world.act(Act::Stop { bot: "first".into(), turn: Some(*turn) });
+    world.submit("Second");
+    let now = world.see("the reply", |view| last(view) == BUSY.trim() && view.can_steer).await.turn;
+    turns.iter().for_each(late);
+    assert_eq!((world.now().await.phase, world.now().await.turn), (Phase::Thinking, now));
+}
+
 #[tokio::test]
 async fn either_device_steers_what_the_other_asked_for() {
     let script = |_: &str, text: &str| if text.starts_with("First") { running(BUSY) } else { done("Revised.") };

@@ -57,6 +57,7 @@ pub fn serve(host: Arc<Inside>, who: PublicKey, links: mpsc::UnboundedReceiver<L
         is_new: false,
         shown: None,
         ledger: Ledger::new(0),
+        first: 0,
         running: JoinSet::new(),
         open: 0,
     };
@@ -83,6 +84,8 @@ struct Guest {
     shown: Option<Sent>,
     about: watch::Receiver<AtHome>,
     ledger: Ledger,
+    /// The first line of this run of the device. What still comes on one before it is from the last run, which counted anew.
+    first: u64,
     running: JoinSet<Finished>,
     /// How many bytes the running ones were asked with.
     open: usize,
@@ -98,7 +101,7 @@ struct Sent {
 }
 
 struct Finished {
-    run: u64,
+    ledger: u64,
     ask: Asked,
     answer: Answer,
 }
@@ -142,9 +145,10 @@ impl Guest {
                 },
                 () = async { until_free.unwrap().await }, if !is_free => {}
                 Some((number, frame)) = arrived.recv() => match frame {
+                    None => self.lose(number),
+                    Some(_) if number < self.first => {}
                     Some(Frame::Json(word)) => self.hear(number, word),
                     Some(Frame::Bytes { id, what, data }) => self.take(id, &what, data),
-                    None => self.lose(number),
                 },
                 () = has_changed.notified() => self.is_new = true,
                 Some(change) = happened.recv() => self.pass_on(change),
@@ -193,7 +197,7 @@ impl Guest {
         if let Some(version) = word["hello"]["version"].as_u64().filter(|version| *version != u64::from(VERSION)) {
             debug!("A device has version {version}");
             if let Some(line) = self.lines.iter().find(|line| line.number == number) {
-                line.say(&self.welcome(false));
+                line.say(&self.welcome());
             }
             return;
         }
@@ -220,8 +224,8 @@ impl Guest {
         }
     }
 
-    fn welcome(&self, knows: bool) -> FromHome {
-        FromHome::Welcome(Welcome { version: VERSION, home: self.host.name(), knows })
+    fn welcome(&self) -> FromHome {
+        FromHome::Welcome(Welcome { version: VERSION, home: self.host.name(), ledger: self.ledger.id })
     }
 
     fn greet(&mut self, number: u64, hello: Hello) {
@@ -229,14 +233,13 @@ impl Guest {
         if self.greeted.is_some_and(|greeted| greeted > number) {
             return;
         }
-        let knows = self.ledger.run == hello.run;
-        if !knows {
-            self.ledger = Ledger::new(hello.run);
+        if self.ledger.run != hello.run {
+            (self.ledger, self.first) = (Ledger::new(hello.run), number);
             // Its talks are counted anew too.
             self.talk = None;
         }
         (self.greeted, self.shown, self.is_new) = (Some(number), None, true);
-        self.say(&self.welcome(knows));
+        self.say(&self.welcome());
         self.tell_about();
         if !hello.sits {
             self.stand_up();
@@ -414,7 +417,7 @@ impl Guest {
     }
 
     fn start(&mut self, ask: Asked, begin: impl FnOnce(&Self) -> BoxFuture<'static, Outcome>) {
-        let (id, run) = (ask.id, self.ledger.run);
+        let (id, ledger) = (ask.id, self.ledger.id);
         let fits = self.running.len() < MOST_RUNNING && self.open + ask.size <= MOST_OPEN;
         self.open += ask.size;
         // It begins here, so that one thing begins after the other.
@@ -424,7 +427,7 @@ impl Guest {
                 warn!("The engine failed at something that a device asked for");
                 Err(say::FAILED.into())
             });
-            Finished { run, ask, answer: Answer::new(id, outcome) }
+            Finished { ledger, ask, answer: Answer::new(id, outcome) }
         }
         .boxed();
         match work.as_mut().now_or_never() {
@@ -433,10 +436,10 @@ impl Guest {
         }
     }
 
-    fn finish(&mut self, Finished { run, ask, answer }: Finished) {
+    fn finish(&mut self, Finished { ledger, ask, answer }: Finished) {
         self.open -= ask.size;
         // The device started anew meanwhile, and its numbers mean something else now.
-        if run != self.ledger.run {
+        if ledger != self.ledger.id {
             return;
         }
         let answer = answer.pack();

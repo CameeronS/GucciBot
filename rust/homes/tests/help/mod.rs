@@ -125,6 +125,10 @@ impl Bots {
         self.0.all.lock().unwrap().is_mute = true;
     }
 
+    pub fn has_talk(&self) -> bool {
+        !self.0.all.lock().unwrap().talks.is_empty()
+    }
+
     /// The talk with the only device there is.
     pub fn talk(&self) -> Spoken {
         let all = self.0.all.lock().unwrap();

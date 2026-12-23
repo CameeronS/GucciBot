@@ -188,7 +188,7 @@ front. It has a name and never a path. A skill is named after its folder, so `im
 From the home:
 
 ```jsonc
-{ "welcome": { "version": 1, "home": "…", "knows": true } }
+{ "welcome": { "version": 1, "home": "…", "ledger": 5678 } }     // see When the connection breaks
 { "view": { "rev": 1, "all": View } }
 { "view": { "rev": 2, "from": 1, "patch": […] } }               // a JSON Patch, or `all` again when that's smaller
 { "answer": { "id": 9, "ok": … } }                              // or "problem": "…", also for acts and files
@@ -213,7 +213,8 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
   the bots hear of it, whatever the device is. A test compares the table with the acts in `rust/home`, the commands of
   the app and what the pages call, so a new command fails the test until someone decides where it goes.
 - **`turn`** in a view is the number of what the bot does now, or of what goes on at this device alone, such as a voice
-  it tries. No other turn gets the same one while the home runs. What's about this moment names it: `stop { bot, turn }`,
+  it tries. No other turn ever gets the same one, also not after a restart: the home counts from a random number each time it
+  starts. What's about this moment names it: `stop { bot, turn }`,
   `steer { bot, id, turn }` for a message that waits, and `submit` for one that's to go into the reply. It can arrive a turn
   too late, after the link broke. The home then leaves the other turn alone, and the message waits for its turn like any
   other.
@@ -237,13 +238,25 @@ The answer to `image` and `icon` is a frame of bytes with the ask's `id` and the
 #### When the connection breaks
 
 `run` is a random number for as long as the device's app runs, and it counts its acts, asks and files in one row from
-there. The home remembers the row, so it never begins one twice, and gives the answer again when it was lost. When it
-doesn't have that answer any more, the device gets the sentence that says to look whether it worked. After a restart it
-doesn't remember (`knows` is `false`).
+there. The home writes that row down in a ledger, so it never begins one twice, and gives the answer again when it was lost.
+When it doesn't have that answer any more, the device gets the sentence that says to look whether it worked.
+
+Each ledger has a random number of its own, and every `welcome` says which one the home has for this run. The home begins a
+new one when it starts, when sharing is turned on, and when another run of the device says hello. The device remembers which
+ledger was there when the user wanted something, and never sends that to a home with another one:
+
+- What it sent may have been done, and nobody can tell. The user gets the sentence that says to look whether it worked.
+- What it didn't send yet wasn't done, and fails with a sentence that says so. It can be about something that isn't there any
+  more, such as a draft.
+- What only reads is asked again.
+
+It doesn't matter which hello or welcome got lost in between, as the number says it all by itself. What still arrives from the
+run before isn't heard, because that one counted its own row. `rust/homes/tests/orders.rs` goes through the orders in which all
+of this can happen.
 
 | What | While the home is out of reach | Sent, but no answer came |
 | --- | --- | --- |
-| Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done | The same answer after connecting again. If the home restarted, or it takes over 10 seconds, it fails with a sentence that says to look whether it worked |
+| Most acts, asks that change something, files | Waits up to 10 seconds, then fails and was not done. It fails as soon as the home is back with another ledger | The same answer after connecting again. If the home has another ledger then, it takes over 10 seconds, or the device connects to it anew, such as after `rename_here`, it fails with a sentence that says to look whether it worked |
 | Asks that only read, pictures | Waits up to 10 seconds, then fails | Asked again |
 | `stop` | Fails at once: later there's nothing left to stop | As the first. The reply it was for can be over by then, and it does nothing to another |
 | `look` | Only the last one counts. Each connection begins with it, and it never fails | Told again |
