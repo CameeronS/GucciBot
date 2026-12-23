@@ -311,6 +311,7 @@ impl Bots {
             now: Mutex::new(now),
         };
         if !bots.are_here() {
+            bots.seat.go_elsewhere(true);
             let now = &mut *bots.now();
             now.away = bots.homes.as_ref().and_then(|homes| away(&homes.state()));
             now.shown = Arc::new(now.shown_there());
@@ -456,6 +457,7 @@ impl Bots {
         if !are_here {
             self.hush();
         }
+        self.seat.go_elsewhere(!are_here);
         self.seat.act(Act::Look { on: is_looking && are_here });
         if are_here {
             self.show(json!(self.seat.view()));

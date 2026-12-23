@@ -236,11 +236,12 @@ impl Here {
         }
     }
 
-    /// Keeps the microphone ready for the next recording, if the user wants that. Mute really lets go of it.
+    /// Keeps the microphone ready for the next recording, if the user wants that. Mute really lets go of it, and so does going
+    /// to another home.
     pub(super) fn keep_ready(&self) {
         let is_wanted = {
             let own = self.own();
-            own.likes.keeps_ready && own.has_microphone && !own.is_muted && own.ears.is_ok()
+            own.likes.keeps_ready && !own.is_elsewhere && own.has_microphone && !own.is_muted && own.ears.is_ok()
         };
         self.order(Order::StandBy(is_wanted));
     }

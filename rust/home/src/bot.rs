@@ -445,6 +445,14 @@ impl Seat {
         self.run(move |here| here.act(act));
     }
 
+    /// The user goes to the bots of another home, or comes back. While they're away this seat keeps no microphone ready.
+    pub fn go_elsewhere(&self, is_elsewhere: bool) {
+        self.run(move |here| {
+            here.change_own().is_elsewhere = is_elsewhere;
+            here.keep_ready();
+        });
+    }
+
     /// For a device on another computer, which hears and speaks by itself with a [`JoinedSound`]. `say` is for what the seat
     /// wants from that, and what this returns takes what it tells. Dropping it ends the call and whatever is being recorded
     /// or said. Another one takes the place of the last.

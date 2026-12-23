@@ -275,6 +275,16 @@ async fn the_microphone_is_only_kept_ready_when_the_user_wants_that() {
     world.until("the microphone", || world.pretend.microphone() == Some(true)).await;
     world.act(Act::HangUp);
     stands_by(&world, true).await;
+    // The bots of another home have it now, whatever happens here.
+    world.bot().go_elsewhere(true);
+    stands_by(&world, false).await;
+    world.act(Act::KeepReady { on: false });
+    world.see("the change", |view| !view.keeps_ready).await;
+    world.act(Act::KeepReady { on: true });
+    world.see("the change back", |view| view.keeps_ready).await;
+    assert!(!world.pretend.desk().stands_by);
+    world.bot().go_elsewhere(false);
+    stands_by(&world, true).await;
     world.act(Act::KeepReady { on: false });
     stands_by(&world, false).await;
     world.open();

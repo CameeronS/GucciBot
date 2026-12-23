@@ -101,6 +101,8 @@ pub(super) struct Own {
     pub voice: String,
     pub speed: Speed,
     pub has_microphone: bool,
+    /// Whether they talk to the bots of another home, which takes the microphone for that.
+    pub is_elsewhere: bool,
     pub has_hotkey: bool,
     pub launch_at_login: bool,
     /// The bot the user asked for, once the current one is done talking.
@@ -139,6 +141,7 @@ impl Own {
             voice: String::new(),
             speed: Speed::default(),
             has_microphone: true,
+            is_elsewhere: false,
             has_hotkey: true,
             launch_at_login: false,
             put_through: None,
