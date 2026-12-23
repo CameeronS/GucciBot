@@ -220,8 +220,12 @@ impl Roster {
 
     /// The bot with this name, whatever its case or accents.
     pub fn named(&self, name: &str) -> Option<&Profile> {
+        self.all_named(name).next()
+    }
+
+    pub fn all_named(&self, name: &str) -> impl Iterator<Item = &Profile> {
         let name = plain(name);
-        self.bots.iter().find(|bot| plain(&bot.name) == name)
+        self.bots.iter().filter(move |bot| plain(&bot.name) == name)
     }
 
     pub fn choose(&mut self, id: &str) {

@@ -225,11 +225,11 @@ impl State {
     }
 
     /// The bot as it will be here, with its own name and in the conversations it had here.
-    fn settled(&self, arrival: &Arrival, package: &Package, making_way: Option<&str>) -> Profile {
+    fn settled(&self, arrival: &Arrival, package: &Package, leaving: &[&str]) -> Profile {
         let Arrival { id, bot, has_started_over, .. } = arrival;
         let (runner, current) = (self.view.agents.runner, self.view.roster.current());
         let mut new = Profile { id: id.clone(), ..bot.profile.clone() };
-        new.name = own_name(&self.view.roster, id, &new.name, making_way);
+        new.name = own_name(&self.view.roster, &new.name, leaving);
         new.model = bot.models.get(&runner).cloned();
         if package.computer != self.view.agents.computer {
             new.computer = new.computer.or(Some(package.computer));
@@ -263,9 +263,12 @@ impl State {
                 add_archives(&mut own.archived_chats, &bot.profile.archived_chats);
             }
         }
+        // The names of the copies are free too.
+        let mut leaving: Vec<_> = came.iter().map(|it| it.id.as_str()).chain(making_way).collect();
         for arrival in &came {
             let Arrival { id, bot, .. } = arrival;
-            let profile = self.settled(arrival, package, making_way);
+            let profile = self.settled(arrival, package, &leaving);
+            leaving.retain(|it| it != id);
             let group = package.groups.iter().find(|group| Some(&group.id) == profile.group.as_ref()).cloned();
             let old_group = self.view.roster.get(id).and_then(|copy| copy.group.clone());
             let last_activity_at = profile.last_activity_at;
@@ -297,15 +300,15 @@ impl Traveller {
     }
 }
 
-/// "Waffle 2" where there's a Waffle already.
-fn own_name(roster: &Roster, id: &str, name: &str, making_way: Option<&str>) -> String {
+/// "Waffle 2" where there's a Waffle already. The ones that are `leaving` don't count.
+fn own_name(roster: &Roster, name: &str, leaving: &[&str]) -> String {
     let base = Some(tidy(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "Bot".into());
     let numbered = (2..).map(|number| {
         let number = format!(" {number}");
         let room = NAME - number.len();
         format!("{}{number}", base.graphemes(true).take(room).collect::<String>().trim_end())
     });
-    let is_free = |name: &String| roster.named(name).is_none_or(|other| other.id == id || Some(other.id.as_str()) == making_way);
+    let is_free = |name: &String| roster.all_named(name).all(|bot| leaving.contains(&bot.id.as_str()));
     [base.clone()].into_iter().chain(numbered).find(is_free).expect("numbers go on")
 }
 
@@ -596,12 +599,11 @@ mod tests {
         let mut roster = Roster::new(Profile::new("Waffle", "Harper"));
         roster.add("waffle 2", "", None, &[]);
         roster.add(long, "", None, &[]);
-        assert_eq!(own_name(&roster, "new", "Waffle", None), "Waffle 3");
-        assert_eq!(own_name(&roster, "new", long, None), "A name of thirty letters or 2");
-        assert_eq!(own_name(&roster, "new", "[Zebra]", None), "Zebra");
+        assert_eq!(own_name(&roster, "Waffle", &[]), "Waffle 3");
+        assert_eq!(own_name(&roster, long, &[]), "A name of thirty letters or 2");
+        assert_eq!(own_name(&roster, "[Zebra]", &[]), "Zebra");
         let first = roster.bots()[0].id.clone();
-        assert_eq!(own_name(&roster, &first, "Waffle", None), "Waffle");
-        assert_eq!(own_name(&roster, "new", "Waffle", Some(&first)), "Waffle");
+        assert_eq!(own_name(&roster, "Waffle", &[&first]), "Waffle");
     }
 
     #[test]

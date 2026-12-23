@@ -19,6 +19,7 @@ use tokio::net::TcpListener;
 
 use super::{
     direct::{install, install_gemini, run_with},
+    joined::network::{Mood, Wire},
     *,
 };
 use crate::view::Runner;
@@ -37,6 +38,8 @@ enum Trouble {
     EndsAfter,
     /// It takes this many milliseconds longer.
     Slow(u64),
+    /// The home doesn't do it, and that takes this many milliseconds.
+    SlowAndFails(u64),
 }
 
 /// The bots of a home, whose next step of some kind can go wrong.
@@ -94,6 +97,11 @@ impl Engine for Meddler {
                 pending().await
             }
             .boxed(),
+            Some(Trouble::SlowAndFails(time)) => async move {
+                tokio::time::sleep(Duration::from_millis(time)).await;
+                Err(LOST.into())
+            }
+            .boxed(),
             Some(Trouble::Slow(time)) => async move {
                 tokio::time::sleep(Duration::from_millis(time)).await;
                 does().await
@@ -122,6 +130,8 @@ struct Computer {
     world: World,
     name: &'static str,
     address: SocketAddr,
+    /// How the others reach it.
+    wire: Wire,
     running: Option<(Meddler, Host, Homes)>,
     host_file: Saved<HostFile>,
     host_secrets: Saved<HostSecrets>,
@@ -136,6 +146,7 @@ impl Computer {
             world,
             name,
             address,
+            wire: Wire::to(address).await,
             running: None,
             host_file: Saved::new(Mutex::new(HostFile { is_shared: true, ..Default::default() })),
             host_secrets: Arc::default(),
@@ -155,7 +166,7 @@ impl Computer {
             engine: Arc::new(meddler.clone()),
             name: self.name.into(),
             relay: None,
-            listen: Listen::At { address: self.address, told: vec![] },
+            listen: Listen::At { address: self.address, told: vec![self.wire.address] },
             file: read(&self.host_file),
             secrets: read(&self.host_secrets),
             save_file: save(&self.host_file),
@@ -311,6 +322,7 @@ async fn with_everything() -> World {
     said(&world, "main", 0..3);
     said(&world, "paged", 0..80);
     let mut round = Round::new("Oven check", Source::Task("Check the oven".into()), 60, now_ms()).unwrap();
+    round.runner = Some("Codex".into());
     round.access.folder = Some("/nowhere/bakery".into());
     edit(&world, |settings| {
         let waffle = json!({"thread": "paged", "job": "Bakes", "speed": 1.15, "shape": 3, "reasoning": "high", "group": "g",
@@ -519,6 +531,7 @@ async fn with_two_chats() -> World {
     said(&world, "main", 0..3);
     edit(&world, |settings| settings["bots"]["bots"][1]["thread"] = "waffle".into());
     said(&world, "waffle", 0..2);
+    install(&world);
     world
 }
 
@@ -602,4 +615,338 @@ async fn nothing_is_lost_when_it_goes_wrong_before_the_new_home_has_everything()
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_lost_when_it_goes_wrong_while_the_bots_arrive() {
     goes_wrong_in(true, &["open", "end"]).await;
+}
+
+fn is_moved(end: &Value) -> bool {
+    end["is"] == "done"
+}
+
+/// The words of a move that failed.
+fn why(end: &Value) -> &str {
+    assert_eq!(end["is"], "failed", "{end}");
+    end["why"].as_str().unwrap()
+}
+
+fn chat_file(world: &World) -> PathBuf {
+    world.folder.path().join("support/direct")
+}
+
+/// Nobody can write there any more, as on a full disk, or again.
+fn lock(folder: &std::path::Path, is_locked: bool) {
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(if is_locked { 0o555 } else { 0o755 })).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_that_breaks_for_a_moment_does_no_harm() {
+    let two = Two::new(with_two_chats().await, fresh().await).await;
+    for step in ["write", "save", "open"] {
+        two.new.goes_wrong(step, Trouble::Slow(300));
+        two.begins().await;
+        two.old.world.until(step, || two.new.meddler().0.trouble.lock().unwrap().is_none()).await;
+        two.new.wire.turn(Mood::Broken);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        two.new.wire.turn(Mood::Works);
+        assert!(is_moved(&two.ends().await), "{step}");
+        two.all_live_in(&two.new, "w").await;
+        two.old.connected().await;
+        two.asks("move_bots", &two.new.id(), "this").await.unwrap();
+        two.returns().await;
+        two.old.world.act(Act::RunWith { runner: Runner::T3Code });
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_that_stays_down_leaves_the_bots_where_they_are() {
+    let two = Two::new(with_two_chats().await, fresh().await).await;
+    two.new.goes_wrong("write", Trouble::Slow(300));
+    two.begins().await;
+    two.old.world.until("a piece", || two.new.meddler().0.trouble.lock().unwrap().is_none()).await;
+    two.new.wire.turn(Mood::Broken);
+    why(&two.ends().await);
+    two.all_live_in(&two.old, "w").await;
+    assert_eq!(two.old.homes().state()["current"], "this");
+
+    // After they left, the move waits for the new home as long as it takes, and the user can't stop it.
+    two.new.wire.turn(Mood::Works);
+    two.old.homes().wake();
+    two.old.connected().await;
+    two.old.goes_wrong("hasLeft", Trouble::Slow(300));
+    two.begins().await;
+    two.old.world.until("leaving", || two.old.meddler().0.trouble.lock().unwrap().is_none()).await;
+    two.new.wire.turn(Mood::Broken);
+    let is_waiting = || two.old.progress()["is"] == "waiting";
+    two.old.world.until("the wait", is_waiting).await;
+    assert!(two.old.own().is_empty() && two.new.own().len() == 1);
+    let stop = two.old.homes().command("end_move", json!({})).await;
+    assert!(stop.unwrap_err().contains("can’t be stopped"));
+    two.new.wire.turn(Mood::Works);
+    two.old.homes().wake();
+    assert!(is_moved(&two.ends().await));
+    two.all_live_in(&two.new, "w").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_home_that_never_comes_back_can_be_forgotten() {
+    let mut two = Two::new(with_two_chats().await, fresh().await).await;
+    two.new.goes_wrong("open", Trouble::Ends);
+    two.begins().await;
+    two.old.world.until("the end of it", || two.new.meddler().has_ended()).await;
+    let id = two.new.id();
+    let early = two.old.homes().command("forget_home", json!({"id": id})).await;
+    assert!(early.is_err(), "it's still there, so it can say how it ended");
+    two.new.close().await;
+    two.old.world.until("the wait", || two.old.progress()["is"] == "waiting").await;
+    two.old.homes().command("forget_home", json!({"id": id})).await.unwrap();
+    assert!(two.old.progress().is_null() && two.old.homes_file.lock().unwrap().moving.is_none());
+    two.all_live_in(&two.old, "w").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_disk_leaves_the_bots_where_they_are() {
+    let two = Two::new(with_two_chats().await, fresh().await).await;
+    let folder = |computer: &Computer, name: &str| computer.world.folder.path().join("support").join(name);
+    // Where the package goes, the chats, the settings of the new home, and those of the old one.
+    let places = [folder(&two.new, "moving"), chat_file(&two.new.world), folder(&two.new, ""), folder(&two.old, "")];
+    for place in places {
+        let before = fs::read_dir(chat_file(&two.new.world)).unwrap().count();
+        // The settings come after everything else.
+        fs::create_dir_all(folder(&two.new, "moving")).unwrap();
+        lock(&place, true);
+        let end = {
+            two.begins().await;
+            two.ends().await
+        };
+        lock(&place, false);
+        assert!(why(&end).contains("couldn’t save"), "{}: {end}", place.display());
+        assert_eq!(fs::read_dir(chat_file(&two.new.world)).unwrap().count(), before, "nothing is left over");
+        two.all_live_in(&two.old, "w").await;
+    }
+    two.moves().await;
+    two.all_live_in(&two.new, "w").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_twice_moves_once() {
+    let two = Two::new(with_two_chats().await, settled().await).await;
+    two.begins().await;
+    let again = two.asks("move_bots", "this", &two.new.id()).await;
+    assert!(again.unwrap_err().contains("moving already"));
+    assert!(is_moved(&two.ends().await));
+    let bots = names(&two.new.world.view()).len();
+    two.begins().await;
+    assert!(why(&two.ends().await).contains("None of your bots live there"));
+    assert_eq!(names(&two.new.world.view()).len(), bots);
+}
+
+impl Two {
+    /// The same as `ends`, for the other direction.
+    async fn returns(&self) -> Value {
+        let is_over = || ["done", "failed"].contains(&self.old.progress()["is"].as_str().unwrap_or_default());
+        self.old.world.until("the way back", is_over).await;
+        let end = self.old.progress();
+        assert!(is_moved(&end), "{end}");
+        self.check();
+        end
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bots_come_back_with_what_happened_there() {
+    let two = Two::new(with_two_chats().await, settled().await).await;
+    run_with(&two.old.world, Runner::Claude).await;
+    two.moves().await;
+    let first = first_there(&two);
+    two.new.chat(&first).await;
+    two.new.world.say("golden harp").await;
+    // Waffle starts over there, so its old chat isn't part of it any more.
+    two.new.chat("w").await;
+    two.new.world.act(Act::NewConversation);
+    two.new.world.wait("the new chat", |view| view.lines.is_empty() && view.can_submit()).await;
+    two.new.world.say("silver spoon").await;
+    let folder = two.new.world.folder.path().join("support/bots/z");
+    guccibot_core::notes::Notebook::in_folder(&folder).save(None, "Likes hay", &[], now_ms()).unwrap();
+    let (chat, bots) = (two.new.chat(&first).await, two.new.own().len());
+
+    two.asks("move_bots", &two.new.id(), "this").await.unwrap();
+    two.returns().await;
+    assert_eq!(two.old.own().len(), bots, "the server's own ones came along");
+    let view = two.old.world.view();
+    let all = ["GucciBot", "Waffle 2", "Zebra", "Pumpkin", "Overlord", "Waffle"];
+    assert_eq!(names(&view), all, "nobody is there twice, and each has the name it had there");
+    assert_eq!(two.old.chat("first").await, chat);
+    assert_eq!(two.old.chat("w").await, ["silver spoon", "Claude here."]);
+    assert!(two.old.world.read("support/bots/z/notes.json").contains("Likes hay"));
+    two.old.chat("first").await;
+    two.old.world.say("And here?").await;
+    let said = two.old.world.read("claude.said");
+    let asked = said.lines().rfind(|line| line.contains("And here?")).unwrap();
+    assert!(asked.contains("golden harp"), "{asked}");
+
+    // And there once more.
+    two.old.connected().await;
+    two.moves().await;
+    let chat = two.new.chat(&first).await;
+    assert!(chat.contains(&"golden harp".into()) && chat.contains(&"And here?".into()), "{chat:?}");
+    assert_eq!(names(&two.new.world.view()).len(), 6);
+}
+
+// MARK: Rounds and busy bots
+
+/// The bots look at their rounds every second, and Waffle has one that's due in so many milliseconds.
+fn soon(world: &mut World, due: Option<i64>) {
+    world.second = Duration::from_millis(100);
+    let Some(due) = due else { return };
+    let mut round = Round::new("Oven check", Source::Task("Check the oven".into()), 60, now_ms()).unwrap();
+    round.runner = Some("Claude Code".into());
+    round.next = now_ms() + due;
+    edit(world, |settings| {
+        settings["bots"]["bots"][1]["rounds"] = json!([round]);
+        settings["direct"] = json!({"runner": "claude"});
+    });
+}
+
+/// How often the round has begun, here and there.
+fn rounds_begun(two: &Two) -> [usize; 2] {
+    let count = |computer: &Computer| {
+        let said = computer.world.read("claude.said");
+        said.lines().filter(|line| line.contains("Check the oven") && line.contains(r#""type":"user""#)).count()
+    };
+    [count(&two.old), count(&two.new)]
+}
+
+/// It's due during `step`, which one of the two takes its time for.
+async fn is_due_during(is_new: bool, step: &'static str, trouble: Trouble, expected: [usize; 2]) {
+    let (mut old, mut new) = (with_two_chats().await, fresh().await);
+    soon(&mut old, Some(4000));
+    soon(&mut new, None);
+    let two = Two::new(old, new).await;
+    (if is_new { &two.new } else { &two.old }).goes_wrong(step, trouble);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(rounds_begun(&two), [0, 0], "it isn't due yet");
+    two.begins().await;
+    let end = two.ends().await;
+    assert_eq!(is_moved(&end), expected == [0, 1], "{end}");
+    let has_run = || {
+        let begun = rounds_begun(&two);
+        assert!(begun.iter().sum::<usize>() <= 1, "{step}: {begun:?}");
+        begun == expected
+    };
+    two.old.world.until(&format!("the round {step} {trouble:?}"), has_run).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(rounds_begun(&two), expected, "{step} {trouble:?}");
+    let home = if expected == [0, 1] { &two.new } else { &two.old };
+    let has_told = || !home.world.view().roster.get("w").unwrap().rounds[0].result.is_empty();
+    home.world.until("its result", has_told).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_that_is_due_meanwhile_runs_exactly_once() {
+    let all = [
+        is_due_during(true, "write", Trouble::Slow(4000), [0, 1]).boxed_local(),
+        is_due_during(true, "open", Trouble::Slow(4000), [0, 1]).boxed_local(),
+        is_due_during(false, "leave", Trouble::Slow(4000), [0, 1]).boxed_local(),
+        // The move fails after all, so the old home does it.
+        is_due_during(false, "leave", Trouble::SlowAndFails(4000), [1, 0]).boxed_local(),
+    ];
+    futures_util::future::join_all(all).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_bot_finishes_first() {
+    let mut old = with_two_chats().await;
+    soon(&mut old, None);
+    let two = Two::new(old, fresh().await).await;
+    run_with(&two.old.world, Runner::Claude).await;
+    two.old.world.submit("dawdle");
+    two.old.world.until("working", || two.old.world.read("claude.said").contains("dawdle")).await;
+    let look = two.asks("look_at_move", "this", &two.new.id()).await.unwrap();
+    assert_eq!(look["busy"], "GucciBot is still busy. Try again when it’s done.");
+    two.begins().await;
+    assert_eq!(why(&two.ends().await), "GucciBot is still busy. Try again when it’s done.");
+    two.old.world.act(Act::Stop);
+    two.old.world.wait("stopped", |view| view.can_submit() && !view.agents.switch_blocked).await;
+
+    // Nobody can talk to them while they move, and the user can stop that.
+    two.new.goes_wrong("write", Trouble::Slow(1500));
+    two.begins().await;
+    two.old.world.wait("the move", |view| view.phase == Phase::Loading("Your bots are moving…".into())).await;
+    two.old.world.submit("too late");
+    two.old.homes().command("end_move", json!({})).await.unwrap();
+    assert!(two.old.progress().is_null());
+    two.old.world.wait("the bots again", View::can_submit).await;
+    assert!(!two.old.world.read("claude.said").contains("too late"));
+
+    // When nobody goes on with it, the home does.
+    let id = "0123456789abcdef0123456789abcdef";
+    let pack = Step::Pack { id: id.into(), partly: false };
+    Engine::step(&two.old.world.bot().0.home, pack.clone()).await.unwrap();
+    two.old.world.wait("the move", |view| !view.can_submit()).await;
+    let start = Instant::now();
+    while !two.old.world.bot().view().can_submit() {
+        assert!(start.elapsed() < Duration::from_secs(45), "it's still held");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let leave = Step::Leave { id: id.into(), to: "Server".into() };
+    assert!(Engine::step(&two.old.world.bot().0.home, leave).await.is_err(), "it's too late for that");
+    assert_eq!(two.old.own().len(), 4);
+}
+
+// MARK: What the user is told
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_reads_what_stays_behind() {
+    let old = with_everything().await;
+    let secret = |name: &str| guccibot_core::vault::SecretName::parse(name).unwrap();
+    old.vault.save_and_link("w", &secret("SHOP_TOKEN"), &guccibot_core::vault::Secret::new("hidden".into())).unwrap();
+    old.vault.save(&secret("UNUSED"), &guccibot_core::vault::Secret::new("hidden".into())).unwrap();
+    edit(&old, |settings| settings["livesOn"] = json!({"p": "Old PC"}));
+    let two = Two::new(old, fresh().await).await;
+    let look = two.asks("look_at_move", "this", &two.new.id()).await.unwrap();
+    assert_eq!(look["bots"], json!(["GucciBot", "Waffle", "Zebra"]));
+    assert_eq!((&look["staying"], &look["secrets"]), (&json!(["Pumpkin"]), &json!(["SHOP_TOKEN"])));
+    assert_eq!(look["services"], json!(["T3 Code"]), "the agents are ready there");
+    assert_eq!((&look["partly"], &look["otherClock"], &look["busy"]), (&json!([]), &json!(false), &Value::Null));
+    assert!(!two.old.world.view().lines.is_empty(), "looking holds nobody up");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_cannot_be_read_to_the_end_only_goes_when_the_user_says_so() {
+    let two = Two::new(with_two_chats().await, fresh().await).await;
+    two.old.chat("w").await;
+    two.old.chat("first").await;
+    run_with(&two.old.world, Runner::Claude).await;
+    two.old.world.threads.is_signed_out.store(true, SeqCst);
+    let look = two.asks("look_at_move", "this", &two.new.id()).await.unwrap();
+    assert_eq!(look["partly"], json!(["GucciBot", "Waffle"]));
+    two.begins().await;
+    assert!(why(&two.ends().await).contains("chat in T3 Code can be read now"));
+    let partly = json!({"from": "this", "to": two.new.id(), "partly": true});
+    two.old.homes().command("move_bots", partly).await.unwrap();
+    assert!(is_moved(&two.ends().await));
+    let chat = two.new.chat(&first_there(&two)).await;
+    assert!(chat.contains(&"main question 2".into()), "the copy that was kept went: {chat:?}");
+}
+
+/// As on a server that nobody has signed in on yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_new_home_needs_no_agent_yet() {
+    let new = fresh().await;
+    fs::remove_file(new.folder.path().join("support/settings.json")).unwrap();
+    let two = {
+        let old = Computer::new(with_two_chats().await, "Laptop").await;
+        let new = Computer::new(new, "Server").await;
+        old.world.wait("the start", |view| view.phase == Phase::Ready).await;
+        new.world.wait("the choice", |view| view.phase == Phase::Choosing).await;
+        old.join(&new).await;
+        Two { old, new }
+    };
+    two.moves().await;
+    assert_eq!(two.new.world.view().phase, Phase::Choosing);
+    let ready = |view: &View| view.agents.providers.iter().find(|it| it.runner == Runner::Claude).cloned();
+    let view = two.new.world.wait("Claude", |view| ready(view).is_some_and(|it| json!(it).to_string().contains("ready"))).await;
+    let crate::view::Standing::Ready { model, .. } = view.agents.standing(Runner::Claude).unwrap() else { unreachable!() };
+    two.new.world.act(Act::StartWith { runner: Runner::Claude, model: model.clone() });
+    two.new.world.wait("the start", |view| view.phase == Phase::Ready).await;
+    two.all_live_in(&two.new, "w").await;
 }
