@@ -691,3 +691,41 @@ async fn a_mac_set_up_again_is_heard_under_its_new_name_and_nothing_is_put_away(
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(archived(&world).len(), before);
 }
+
+/// Waits until this computer has looked at the others a few more times.
+async fn looks_again(world: &World) {
+    let looks = || world.server.calls("t3_environment_links").len();
+    let before = looks();
+    world.until("a few more looks", || looks() >= before + 3).await;
+}
+
+/// The next version writes no pages any more. The one it wrote last stays, or is gone if the user removes it.
+#[tokio::test]
+async fn a_mac_that_stops_writing_its_page_loses_no_bot_here() {
+    let (mut world, mut mac) = moved("e3d76bdb").await;
+    let bots = |world: &World| {
+        let view = world.view();
+        view.roster.bots().iter().map(|bot| (bot.name.clone(), bot.thread.clone(), bot.home.clone())).collect::<Vec<_>>()
+    };
+    looks_again(&world).await;
+    let (before, archived_before) = (bots(&world), archived(&world));
+    assert_eq!(before.len(), 5);
+    // What happens on the Mac from now on isn't told.
+    mac.roster.remove("potato");
+    mac.save();
+    looks_again(&world).await;
+    assert_eq!(bots(&world), before);
+
+    *world.threads.mac.lock().unwrap() = Some(json!({"projects": []}));
+    looks_again(&world).await;
+    assert_eq!(bots(&world), before);
+    world.threads.is_mac_off.store(true, SeqCst);
+    looks_again(&world).await;
+    world.open();
+    world.wait("the next start", |view| view.phase == Phase::Ready || view.problem.is_some()).await;
+    looks_again(&world).await;
+    assert_eq!(bots(&world), before);
+    assert_eq!(archived(&world), archived_before, "and nothing is put away");
+    let (page, _) = told(&world).unwrap();
+    assert!(page.cards.iter().all(|card| card.deleted.is_none()), "nor told to others as deleted");
+}
