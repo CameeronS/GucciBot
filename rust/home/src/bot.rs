@@ -1680,6 +1680,8 @@ impl Bots {
             #[cfg(feature = "direct")]
             Act::DecideNotion { id, approve } => self.decide_notion(&id, approve),
             #[cfg(feature = "direct")]
+            Act::ChooseNotionPage { id, page } => self.choose_notion_page(&id, &page),
+            #[cfg(feature = "direct")]
             Act::SendMail { id } => self.send_mail(&id),
             #[cfg(feature = "direct")]
             Act::AddEvent { id } => self.add_event(&id),
