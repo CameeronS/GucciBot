@@ -24,6 +24,8 @@ pub use network::{Mood, SOON, Wire, free_address, on_loopback, soon, within};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+pub const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
+
 // MARK: Bots
 
 /// Bots that do as the tests need. They remember everything that was done.

@@ -201,8 +201,6 @@ async fn a_device_that_doesnt_say_what_it_has_gets_only_a_few_views() {
 
 // MARK: Too much
 
-const TOO_MUCH: &str = "That’s too much at once. Wait a moment and try again.";
-
 /// Such a device can also just be slow. All it asked for is there once it takes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_takes_nothing_only_holds_up_itself() {
@@ -228,6 +226,25 @@ async fn a_device_that_takes_nothing_only_holds_up_itself() {
         }
     }
     eventually(|| host.bots.count("image") > asked).await;
+}
+
+/// What still waited for it is gone too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_is_lost_while_much_waits_for_it_leaves_its_seat() {
+    let address = free_address().await;
+    let wire = Wire::to(address).await;
+    let host = TestHost::start(Listen::At { address, told: vec![wire.address] }, None).await;
+    let raw = Raw::join(&host).await;
+    raw.hello().await;
+    host.bots.give("image", "big", &vec![7; 15_000_000]);
+    for id in 1..=9 {
+        raw.say(json!({"ask": {"id": id, "what": "image", "with": {"id": "big"}}})).await;
+    }
+    sleep(Duration::from_secs(1)).await;
+    assert!(host.bots.count("image") < 9, "the home waits until the device takes some");
+    assert_eq!(host.bots.who().len(), 1);
+    wire.turn(Mood::Broken);
+    eventually(|| host.bots.who().is_empty()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

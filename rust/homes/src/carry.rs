@@ -120,6 +120,9 @@ async fn send_all(link: &Link, mut to_send: mpsc::UnboundedReceiver<Packed>, wai
     while let Some(frame) = to_send.recv().await {
         let size = frame.size();
         if link.send_packed(frame).await.is_err() {
+            // Nothing waits for a link that's over. Whoever waits until the line is free would never hear the end of it.
+            drop(to_send);
+            waiting.send_replace(0);
             break;
         }
         waiting.send_modify(|waiting| *waiting -= if *waiting == GONE { 0 } else { size });
