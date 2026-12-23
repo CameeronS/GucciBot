@@ -23,9 +23,10 @@ export function forgetSecrets() {
 }
 
 /** Copies that run at the same time each need a `name`, a `folder`, a place for the window on a Mac, and a `port` on Windows. `computer` is what a copy is
- * called on the other ones, and `relay` where typed codes are looked for. `seed` changes the first settings, and `null` leaves them out. On Windows
+ * called on the other ones, and `relay` where typed codes are looked for. `seed` changes the first settings, and `null` leaves them out. `files` are more
+ * of what the app's data folder has at the first start. On Windows
  * `models` is a folder with the speech models, copied so nothing is downloaded, and `isAlone` leaves them, the microphone and the network out. */
-export async function open({ exe, folder, origin, models, name, computer, relay, port = 9417, seed = {}, width = 1040, height = 720, x = 40, y = 60, theme = "dark", keep = false, isAlone = false }) {
+export async function open({ exe, folder, origin, models, name, computer, relay, port = 9417, seed = {}, files = {}, width = 1040, height = 720, x = 40, y = 60, theme = "dark", keep = false, isAlone = false }) {
   if (!keep) forget(folder);
   const put = (path, content) => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -39,6 +40,7 @@ export async function open({ exe, folder, origin, models, name, computer, relay,
       shortcut: "Control+Alt+F9", speaksUp: false, showsInTray: false, keepsReady: false, direct: { runner: "claude" }, theme, ...seed,
     });
   }
+  if (!keep) for (const [path, content] of Object.entries(files)) put(`${data}/${path}`, content);
   if (!keep && models) {
     cpSync(models, join(folder, `${data}/models`), { recursive: true });
   }
@@ -62,11 +64,11 @@ export async function open({ exe, folder, origin, models, name, computer, relay,
   const until = async (what, expression, ms = 30_000) => {
     for (const start = Date.now(); !(await js(expression)); await sleep(80)) if (Date.now() - start > ms) throw new Error(`Never happened: ${what}`);
   };
-  // What a user can click: shown, enabled, and named so by its label or words. The open dialog hides what's behind it.
+  // What a user can click: shown, enabled, and named so by its label or words. The open dialog hides what's behind it, and so does a page.
   const find = (name) => `(() => {
     const root = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body, wanted = ${JSON.stringify(name)};
     const named = (it) => (it.getAttribute("aria-label") ?? (it.labels?.[0] ?? it).textContent).replace(/\\s+/g, " ").trim();
-    return [...root.querySelectorAll("button, input, select, a, summary, [role=switch]")].find((it) => !it.disabled && it.getClientRects().length && (named(it) === wanted || it.title === wanted));
+    return [...root.querySelectorAll("button, input, select, a, summary, [role=switch]")].find((it) => !it.disabled && !it.closest("[inert]") && it.getClientRects().length && (named(it) === wanted || it.title === wanted));
   })()`;
   /** Clicks an element, given by name or as an expression in \`js:\`. */
   const click = async (name) => {

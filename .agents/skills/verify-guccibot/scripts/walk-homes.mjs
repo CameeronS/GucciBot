@@ -10,7 +10,8 @@
 // On Windows add --experimental-websocket. `relay/` needs an `npm ci` first.
 import assert from "node:assert/strict";
 import { execSync, spawn } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -84,7 +85,13 @@ const openDevices = async (app) => {
 const closeDevices = async (app) => {
   for (const name of ["Close Devices", "Close Settings"]) if (await app.js(`!!${app.find(name)}`)) await app.click(name);
 };
-const saved = (app) => JSON.parse(readFileSync(join(app.folder, isMac ? "home/Library/Application Support/GucciBot" : "roaming/GucciBot", "settings.json"), "utf8"));
+const kept = (app, file) => join(app.folder, isMac ? "home/Library/Application Support/GucciBot" : "roaming/GucciBot", file);
+const closePanels = async (app) => {
+  if (await app.js(`!!${app.find("Close Bot settings")}`)) await app.click("Close Bot settings");
+};
+const saved = (app) => JSON.parse(readFileSync(kept(app, "settings.json"), "utf8"));
+/** The bot with this name, as its home and every device sees it. */
+const botOf = (app, name) => app.view().then((view) => view.bots.find((it) => it.name === name));
 /** How often a bot on this computer was told something with these words. */
 const told = (app, words) => app.said().filter((it) => it.to === "bot" && it.words.includes(words)).length;
 /** What the user picks in the next file dialog. */
@@ -109,8 +116,12 @@ const runRelay = async () => {
   return it;
 };
 const bot = (id, name, color) => ({ id, name, voice: "Harper", color });
+/** An old chat, so big that the bots are on their way for a few seconds. */
+const trip = { thread: "trip", title: "Trip to the coast" }, tripFile = `history/first/${createHash("sha256").update(trip.thread).digest("hex")}.json`;
+const oldChat = { owner: "first", thread: trip.thread, note: null, messages: [{ User: "Where did we stay?" }, ...Array.from({ length: 400 }, (_, i) => ({ Reply: `${i} ${"By the sea. ".repeat(5000)}` }))] };
 const copies = {
-  studio: { computer: "Studio", port: 9417, seed: { shortcut: "Control+Alt+F9" } },
+  studio: { computer: "Studio", port: 9417, files: { [tripFile]: oldChat },
+    seed: { shortcut: "Control+Alt+F9", bots: { bots: [{ ...bot("first", "Potato", 0), archivedChats: [trip] }, bot("0A0B0C0D-0000-4000-8000-000000000001", "Chef", 1)], currentId: "first" } } },
   laptop: { computer: "Travel laptop", port: 9418, x: 420, y: 160, theme: "light", seed: { shortcut: "Control+Alt+F10", bots: { bots: [bot("first", "Biscuit", 3)], currentId: "first" } } },
   fresh: { computer: "New PC", port: 9419, x: 220, y: 260, seed: null },
 };
@@ -419,6 +430,218 @@ await step("A message that waits for the home never goes to the laptop's own bot
   check("What was for the laptop's bot isn't here", [(await lines(studio)).includes(alone), told(studio, alone)], [false, 0]);
   await eventually("The same chat on both", async () => await lines(studio) === await lines(laptop));
   await shots("waited");
+});
+
+// MARK: Moving the bots
+
+const rule = "Never reply to anyone after nine", task = "Count the ferns by the window and say how many there are.", handed = "Once there was a lighthouse";
+/** How often the round ran on this computer. Its report also goes along with the chat, which isn't a run. */
+const runs = (app) => app.said().filter((it) => it.words.includes("This is a scheduled GucciBot round") && it.words.includes(task)).length;
+/** The bot said something after these words. What it's handed of the old chat can make the stand-in say something else. */
+const answered = async (app, words) => (await lines(app)).split(words)[1]?.startsWith(" Potato ") && (await botOf(app, "Potato")).activity == null;
+const moving = (app) => homes(app).then((it) => it.moving?.is ?? null);
+/** What Potato has, wherever it lives. */
+const belongings = (app) => {
+  const all = saved(app), it = all.bots.bots.find((it) => it.name === "Potato"), id = it.id;
+  return { rules: it.rules?.map((it) => it.text), rounds: it.rounds?.map((it) => it.name), old: it.archivedChats?.map((it) => it.title), skills: Object.keys(all.skills?.saved ?? {}).length,
+    hasIcon: existsSync(kept(app, id === "first" ? "icon.png" : `icon-${id}.png`)), hasOldChat: existsSync(kept(app, tripFile.replace("/first/", `/${id}/`))) };
+};
+const all = { rules: [rule], rounds: ["Ferns"], old: [trip.title], skills: 1, hasIcon: true, hasOldChat: true };
+/** Nothing of a move is left on the disk. */
+const isTidy = (app) => {
+  const folder = kept(app, "moving"), noted = kept(app, "homes.json");
+  return !(existsSync(folder) && readdirSync(folder).length) && !(existsSync(noted) && JSON.parse(readFileSync(noted, "utf8")).moving);
+};
+/** Where each bot lives, as this computer sees it: `null` is here. */
+const livesOn = (app) => Object.fromEntries(saved(app).bots.bots.map((it) => [it.name, saved(app).livesOn?.[it.id] ?? null]));
+const dialog = (app) => app.js(`document.querySelector("dialog[open] .move")?.innerText.replace(/\\s+/g, " ").trim()`);
+const startMoving = async (to) => {
+  await openDevices(laptop);
+  await laptop.click(`Move my bots to ${to}`);
+  await laptop.until("what would go", `!!document.querySelector("dialog[open] .move-ways .default")`, 10_000);
+};
+const move = () => laptop.click(`js:document.querySelector("dialog[open] .move-ways .default")`);
+/** Until some of it has gone, but not all. */
+const isSending = async () => {
+  for (const start = Date.now(); Date.now() - start < 20_000; await sleep(20)) {
+    const it = (await homes(laptop)).moving;
+    if (it?.is === "sending" && it.part > 0) return;
+    if (["finishing", "done", "failed"].includes(it?.is)) throw new Error(`It was too quick: ${it.is}`);
+  }
+  throw new Error("It never began.");
+};
+let due = 0;
+
+await step("Potato gets a rule, a round, a picture and a skill", async () => {
+  await studio.click(chat("Potato"));
+  await studio.click("Bot settings");
+  willPick(studio, join(repo, "rust/app/ui/app-icons/mac-4.webp"), "potato.webp");
+  await studio.click("Upload image…");
+  await studio.until("its picture", `[...document.querySelectorAll("nav img")].some((it) => /icon(%2F|\\/)/i.test(it.src) && it.naturalWidth > 1)`);
+  willPick(studio, "---\nname: watering\ndescription: Waters the plants on time.\n---\nWater them.\n", "watering/SKILL.md");
+  const { at } = await studio.view();
+  await studio.js(`(window.__TAURI__.core.invoke("import_skill", ${JSON.stringify({ at, bot: "first" })}).then(() => window.came = true, (why) => window.came = why), true)`);
+  await eventually("The skill is there", () => studio.js("window.came"));
+  // Until it's answered, the bot is busy and can't go anywhere.
+  await studio.click("Approve");
+  await studio.click(`js:document.querySelector('[name="page"][value="rules"]')`);
+  await studio.click("New rule");
+  await studio.type(rule, 4);
+  await studio.click("Add");
+  await studio.sees(rule);
+  await studio.click(`js:document.querySelector('[name="page"][value="rounds"]')`);
+  await studio.click("Add Round");
+  await studio.click(`js:document.querySelector("dialog .round-field input")`);
+  await studio.type("Ferns", 4);
+  await studio.click(`js:document.querySelector('[name="frequency"][value="hourly"]')`);
+  // Late enough for the bots to try once and stay, before they really go.
+  due = Math.ceil((Date.now() + 75_000) / 60_000) * 60_000;
+  const minute = String(new Date(due).getMinutes()).padStart(2, "0");
+  await studio.click("Minute");
+  await studio.type(minute, 4);
+  await studio.click(`js:[...document.querySelectorAll("ui-combobox-item")].find((it) => it.getClientRects().length && it.innerText.trim() === "${minute}")`);
+  await studio.click(`js:document.querySelector("#round-task")`);
+  await studio.type(task, 4);
+  await studio.click("Schedule Round");
+  await eventually("The round is on", async () => (await botOf(studio, "Potato")).rounds?.map((it) => [it.name, it.next]), [["Ferns", due]]);
+  await shots("belongings");
+  await closePanels(studio);
+  await eventually("All of it is saved", async () => belongings(studio), all);
+});
+
+await step("Studio quits while its bots are on their way, and they stay", async () => {
+  await startMoving("this computer");
+  await shots("move-dialog", laptop);
+  const words = await dialog(laptop);
+  console.log(`  ${words}`);
+  for (const it of ["Move your bots to this computer?", "Potato and Chef go there with all chats, also the archived ones", "From then on they work only on this computer, each in a new conversation that knows the old one.",
+    "Studio keeps a copy of them and their chats, for you to read.", "Files in the bots’ folders stay on Studio."]) check(`It says “${it}”`, words.includes(it));
+  check("It doesn't warn of what isn't so", /Sign-ins|Secrets|time zone|live on another/.test(words), false);
+  await move();
+  await isSending();
+  await shots("moving");
+  check("Nobody can talk to them meanwhile", (await studio.view()).phase.is, "loading");
+  await studio.close();
+  const quit = Date.now();
+  await eventually("The move ends", () => moving(laptop), "failed", 60_000);
+  console.log(`  after ${Math.round((Date.now() - quit) / 1000)} s`);
+  await laptop.sees("Your bots didn’t move, and nothing has changed");
+  await shots("move-failed", laptop);
+  studio = await run("studio", { keep: true });
+  await eventually("The laptop is back at Studio", () => standing(laptop), "connected", 60_000);
+  check("They live on Studio", livesOn(studio), { Potato: null, Chef: null });
+  check("The laptop only has its own", livesOn(laptop), { Biscuit: null });
+  check("Potato still has everything", belongings(studio), all);
+  await laptop.click("OK");
+  await laptop.until("the note to go", `!document.querySelector(".moving")`);
+  await closeDevices(laptop);
+  await say(laptop, "Still there?");
+  await eventually("Potato answers there", async () => (await lines(studio)).endsWith("Still there? Potato Got it."));
+  await eventually("Nothing of it is left", async () => isTidy(studio) && isTidy(laptop));
+});
+
+await step("The bots move to the laptop, while a round is due", async () => {
+  await startMoving("this computer");
+  check("The round hasn't run yet", [Date.now() < due - 2000, runs(studio), runs(laptop)], [true, 0, 0]);
+  await sleep(Math.max(0, due - Date.now() - 1200));
+  await move();
+  await isSending();
+  await sleep(Math.max(0, due + 50 - Date.now()));
+  check("It's due while they're on their way", ["packing", "sending", "finishing"].includes(await moving(laptop)));
+  await eventually("They arrive", () => moving(laptop), "done", 60_000);
+  await laptop.sees("Your bots live on this computer now");
+  check("The laptop went to them", (await homes(laptop)).current, "this");
+  await eventually("They're there with its own one", () => bots(laptop).then((it) => it.sort()), ["Biscuit", "Chef", "Potato"]);
+  await shots("moved");
+  check("They live on the laptop", livesOn(laptop), { Biscuit: null, Potato: null, Chef: null });
+  check("Potato has everything there", belongings(laptop), all);
+  await laptop.click("OK");
+  await closeDevices(laptop);
+  await laptop.click(chat("Potato"));
+  await laptop.sees(handed);
+  await laptop.until("its picture", `[...document.querySelectorAll("nav img")].some((it) => /icon(%2F|\\/)/i.test(it.src) && it.naturalWidth > 1)`);
+  await eventually("The round ran", async () => runs(laptop), 1);
+  await eventually("Potato is done with it", async () => (await botOf(laptop, "Potato")).rounds[0].history?.length, 1);
+  await say(laptop, "Do you remember me?");
+  await eventually("Potato answers there", () => answered(laptop, "Do you remember me?"));
+  const asked = laptop.said().filter((it) => it.to === "bot" && it.words.includes("Do you remember me?"));
+  check("It was handed the old chat, once", [asked.length, asked[0]?.words.includes(handed), asked[0]?.words.includes("Did you water the ferns?")], [1, true, true]);
+  check("The bot on Studio heard nothing of it", told(studio, "Do you remember me?"), 0);
+  await shots("answers-there");
+});
+
+await step("Studio keeps a copy that says where they live", async () => {
+  check("They live on the laptop now", livesOn(studio), { Potato: "Travel laptop", Chef: "Travel laptop" });
+  await studio.sees("This is a copy of Potato");
+  await studio.sees("Potato’s own chat and rounds are on Travel laptop. To use them here, join that computer under Settings → Devices.");
+  check("Its chat can still be read", (await lines(studio)).includes(handed));
+  await studio.click("Bot settings");
+  await studio.click(`js:document.querySelector('[name="page"][value="rounds"]')`);
+  await studio.sees("Runs on Travel laptop");
+  check("Nobody can run it from there", await studio.js(`!${studio.find("Run Now")}`));
+  await laptop.click("Bot settings");
+  await laptop.click(`js:document.querySelector('[name="page"][value="rounds"]')`);
+  await laptop.sees("Run history");
+  await shots("copy-and-round");
+  await Promise.all([closePanels(studio), closePanels(laptop)]);
+  // Rounds are looked at every few seconds.
+  await sleep(Math.max(0, due + 20_000 - Date.now()));
+  check("The round ran once, on the laptop only", [runs(laptop), runs(studio)], [1, 0]);
+  const [round] = (await botOf(laptop, "Potato")).rounds;
+  check("The next one is an hour later", round.next, due + 3_600_000);
+  await eventually("Nothing of the move is left", async () => isTidy(studio) && isTidy(laptop));
+});
+
+await step("Studio quits while the bots are coming back, and they stay on the laptop", async () => {
+  await startMoving("Studio");
+  const words = await dialog(laptop);
+  console.log(`  ${words}`);
+  check("It says who goes", ["Move your bots to Studio?", "Biscuit", "Potato", "Chef", "This computer keeps a copy of them"].filter((it) => !words.includes(it)), []);
+  await shots("back-dialog", laptop);
+  await move();
+  await isSending();
+  await studio.close();
+  const quit = Date.now();
+  await eventually("The move ends", () => moving(laptop), "failed", 60_000);
+  console.log(`  after ${Math.round((Date.now() - quit) / 1000)} s`);
+  await laptop.sees("Your bots didn’t move, and nothing has changed");
+  await shots("back-failed", laptop);
+  check("They live on the laptop", livesOn(laptop), { Biscuit: null, Potato: null, Chef: null });
+  await laptop.click("OK");
+  await closeDevices(laptop);
+  await say(laptop, "Are you still here?");
+  await eventually("Potato answers there", async () => (await lines(laptop)).endsWith("Are you still here? Potato Got it."));
+  studio = await run("studio", { keep: true });
+  check("Studio still has copies", livesOn(studio), { Potato: "Travel laptop", Chef: "Travel laptop" });
+});
+
+await step("The bots move back to Studio", async () => {
+  await openDevices(laptop);
+  await laptop.until("Studio", `!!${laptop.find("Move my bots to Studio")}`, 60_000);
+  await startMoving("Studio");
+  await move();
+  await eventually("They arrive", () => moving(laptop), "done", 60_000);
+  await laptop.sees("Your bots live on Studio now");
+  await eventually("The laptop went to them", async () => (await homes(laptop)).current !== "this" && standing(laptop), "connected");
+  await laptop.click("OK");
+  await closeDevices(laptop);
+  check("They live on Studio, with the laptop's own", livesOn(studio), { Potato: null, Chef: null, Biscuit: null });
+  check("The laptop has copies", livesOn(laptop), { Biscuit: "Studio", Potato: "Studio", Chef: "Studio" });
+  check("Potato is Studio's first bot again", saved(studio).bots.bots.find((it) => it.name === "Potato").id, "first");
+  check("It has everything", belongings(studio), all);
+  await Promise.all([studio, laptop].map((app) => app.click(chat("Potato"))));
+  await studio.sees("Are you still here?");
+  check("Studio doesn't call it a copy any more", await studio.js(`!${studio.says("This is a copy of Potato")}`));
+  await say(studio, "Welcome home");
+  await eventually("It answers there", () => answered(studio, "Welcome home"));
+  const asked = studio.said().filter((it) => it.to === "bot" && it.words.includes("Welcome home"));
+  check("It knows what was said on the laptop", [asked.length, asked[0]?.words.includes("Are you still here?")], [1, true]);
+  await eventually("The same chat on both", async () => await lines(studio) === await lines(laptop));
+  const whole = await lines(studio);
+  check("Each message is there once", ["Did you water the ferns?", "Do you remember me?", "Are you still here?", "Welcome home"].map((it) => whole.split(it).length - 1), [1, 1, 1, 1]);
+  check("The round still ran once", runs(laptop) + runs(studio), 1);
+  await eventually("Nothing of the move is left", async () => isTidy(studio) && isTidy(laptop));
+  await shots("moved-back");
 });
 
 if (given.server) await step("A server is the home, and the first device chooses who runs the bots", async () => {
