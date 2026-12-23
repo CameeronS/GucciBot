@@ -28,6 +28,7 @@ use crate::{
     voice::line::resampler::Resampler,
 };
 
+mod joined;
 #[path = "../../core/tests/support/mod.rs"]
 mod support;
 
@@ -45,6 +46,8 @@ struct Air {
     /// What the speakers still have to play: how many seconds of which sentence.
     playing: VecDeque<(f64, usize)>,
     reached: Option<usize>,
+    /// All that the speakers were given, as the ears would hear it.
+    played: Vec<f32>,
     noise: u32,
 }
 
@@ -107,7 +110,9 @@ impl Line for Room {
     }
 
     fn play(&self, sound: &[f32], rate: u32, sentence: usize) {
-        self.air().playing.push_back((sound.len() as f64 / f64::from(rate), sentence));
+        let mut air = self.air();
+        air.playing.push_back((sound.len() as f64 / f64::from(rate), sentence));
+        air.played.extend(Resampler::new(rate, RATE as u32).all(sound));
     }
 
     fn stop_playing(&self) {
@@ -167,10 +172,11 @@ const PROVIDER: &str = r#"{"instanceId": "claudeAgent", "displayName": "Claude",
 
 /// The bots in a folder of their own that goes away afterwards.
 struct World {
+    home: Home,
     seat: Seat,
     sent: Arc<Mutex<Vec<(String, String)>>>,
     _server: TestServer,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl World {
@@ -233,8 +239,9 @@ exit 1
             setup.drawers = Both { gmail: drawer("gmail"), outlook: drawer("outlook") };
         }
         setup.vault = BotVault::named(&vault);
-        let seat = Home::start(setup, None).sit(DeviceId::Home, senses, |_| ());
-        Self { seat, sent, _server: server, _folder: folder }
+        let home = Home::start(setup, None);
+        let seat = home.sit(DeviceId::Home, senses, |_| ());
+        Self { home, seat, sent, _server: server, folder }
     }
 
     fn view(&self) -> View {
@@ -376,18 +383,22 @@ fn script(message: &str) -> Reply {
     }
 }
 
-/// The models stay in the folder `GUCCIBOT_MODELS`, or in a temporary one.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs the real ears and voice, which are a big download, and takes a few minutes"]
-async fn a_call_with_the_real_ears_and_voice() {
+/// The models stay in the folder `GUCCIBOT_MODELS`, or in a temporary one. FluidAudio has a folder of its own.
+fn real_ones() -> (Arc<dyn Voice>, Arc<dyn Ears>) {
     let models = env::var_os("GUCCIBOT_MODELS").map_or_else(|| env::temp_dir().join("guccibot-models"), PathBuf::from);
     println!("The models are in {}.", models.display());
     let real = senses::real(None);
-    let (voice, ears) = tokio::task::block_in_place(|| {
+    tokio::task::block_in_place(|| {
         let voice: Arc<dyn Voice> = (real.load_voice.unwrap())(&models).expect("a voice");
         let ears: Arc<dyn Ears> = (real.load_ears)(&models, &|_| ()).expect("ears");
         (voice, ears)
-    });
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the real ears and voice, which are a big download, and takes a few minutes"]
+async fn a_call_with_the_real_ears_and_voice() {
+    let (voice, ears) = real_ones();
     let room = Room::new();
     let bots_voice = voice.clone();
     let world = World::start(Senses {
