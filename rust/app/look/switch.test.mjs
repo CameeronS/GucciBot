@@ -200,8 +200,12 @@ function walk(steps) {
       else if (step.offer) state.others.offer(step.offer);
       else if (step.labels) kept[step.labels] = [...document.querySelectorAll("button, input, h3, .row, .hint")].filter((it) => it.checkVisibility()).map((it) => `${words(it)} ${it.innerText}`).join(" | ").replace(/\s+/g, " ");
       else if (step.write) {
-        const field = document.querySelector('[aria-label="Message"]');
-        field.focus();
+        // Beside a panel it can't be typed in until the page has measured that both fit.
+        const field = await until(() => {
+          const it = document.querySelector('[aria-label="Message"]');
+          it?.focus();
+          return document.activeElement === it && it;
+        }, "message box to type in");
         field.select();
         document.execCommand("insertText", false, step.write);
       }
