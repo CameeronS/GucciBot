@@ -41,8 +41,9 @@ This page is what the parts agree on. Change it in the same pull request as the 
   next. Typed words can answer what the bot asked when they were sent (`asked` in the view, in `submit` and in `steer`).
   Spoken words can answer what was last asked aloud on that device, or what it showed when the user began to talk.
 - Words that come when the bot has asked something the user didn't know of yet leave that open, whatever they say, and the
-  bot doesn't hear them. Typed ones stay in the draft, where `draft.problem` says why they weren't sent. After spoken ones
-  the device shows what the user said and says the question that's open.
+  bot doesn't hear them. Typed ones stay in the draft, where `draft.problem` says why they weren't sent. They don't wait in
+  the queue either while the bot is still at it. After spoken ones the device shows what the user said and says the question
+  that's open.
 - A bot's news is seen once any device shows its chat while the user looks at it.
 - A reply is only spoken on the device it was asked from. Once its user went on to another bot, it's only shown, also when
   someone else is in a call with the bot that replies. Whoever answers a bot's card has asked for what comes of it. News is

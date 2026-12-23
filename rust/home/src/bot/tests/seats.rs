@@ -522,6 +522,43 @@ async fn words_that_come_late_leave_what_the_bot_asks_by_then() {
     }
 }
 
+/// The same while the bot is still at it, such as saying on the phone what it asks. They don't wait for it to finish either.
+#[tokio::test]
+async fn words_that_come_late_dont_wait_in_line() {
+    // Enter, and "Send now" for the reply that goes on.
+    for is_now in [false, true] {
+        let (world, phone) =
+            with_phone("first", asking_twice("(rule add Never push to main)", "(rule add Always push to main)")).await;
+        world.submit("Do this");
+        let has_card = |view: &View| view.can_submit() && view.proposed.is_some();
+        let view = world.see("the first card", has_card).await;
+        let (asked, revision) = (view.asked, view.draft.revision);
+        phone.see("the first card", has_card).await;
+        phone.answer_proposal(false);
+        phone.call().await;
+        phone.pretend.stay_at("Add the rule “Always push to main”?");
+        phone.tell("Something else.").await;
+        let is_talking = |view: &View| view.phase == Phase::Thinking && view.proposed.is_some();
+        let view = world.see("the second card while the bot talks", is_talking).await;
+        let (open, turn) = (view.asked, is_now.then_some(view.turn).flatten());
+        assert!(open.is_some() && open != asked);
+        world.act(Act::Submit { bot: "first".into(), text: "Yes".into(), revision, turn, asked });
+        let view = world.now().await;
+        assert_eq!((view.draft.text.as_str(), view.draft.queued.len(), view.asked), ("Yes", 0, open));
+        assert_eq!(
+            view.draft.problem.as_deref(),
+            Some("GucciBot has asked something new meanwhile, so this wasn't sent. Answer that first.")
+        );
+        phone.pretend.go_on();
+        phone.answer_proposal(true);
+        let view = world.see("the rule", |view| view.can_submit() && view.proposed.is_none()).await;
+        assert_eq!(view.roster.current().rules[0].text, "Always push to main");
+        let heard = world.sent_to("main");
+        assert_eq!(view.draft.text, "Yes");
+        assert!(!heard.iter().any(|it| it.contains("Yes")), "the bot hears nothing of it: {heard:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_spoken_yes_is_for_what_was_asked_aloud_there() {
     let (world, phone) =
