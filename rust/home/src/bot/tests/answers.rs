@@ -1,0 +1,143 @@
+//! What a bot hears while the user does something else: their answer to its question, and what other bots say.
+
+use guccibot_core::question::Picked;
+
+use super::{teams::kitchen, *};
+use crate::view::Attention;
+
+const ANSWER: &str = "[The user's answer]";
+const NEWS: &str = "[News from a thread]";
+
+/// GucciBot asks which color, and hasn't started its reply to the answer yet.
+fn thinking(_: &str, message: &str) -> Reply {
+    match message {
+        _ if message.starts_with(ANSWER) => running(""),
+        _ if message.starts_with("Ask me") => done("(ask Which color? | Blue | Green)"),
+        _ if message.starts_with(NEWS) => done("The login page is fixed."),
+        _ => done("Okay."),
+    }
+}
+
+/// Now it has, and wants to keep an eye on a thread.
+fn replied(thread: &str, message: &str) -> Reply {
+    if message.starts_with(ANSWER) { done("(watch login)\nBlue it is.") } else { thinking(thread, message) }
+}
+
+impl World {
+    fn answers(&self) -> usize {
+        self.sent_to("main").iter().filter(|message| message.starts_with(ANSWER)).count()
+    }
+
+    /// The user picks Blue on GucciBot's card.
+    async fn pick_blue(&self) {
+        self.say("Ask me").await;
+        self.wait("the card", |view| view.question.is_some() && view.can_submit()).await;
+        let picked = Picked { options: vec![0], other: None };
+        self.bot().answer_question("first".into(), Some(picked)).await.unwrap();
+    }
+
+    /// GucciBot has the user's answer, and there's a thread it can watch.
+    async fn guccibot_thinks_about_the_answer() -> Self {
+        let world = kitchen(&[], thinking).await;
+        world.threads.start("login", "Fix the login page", None);
+        world.login(json!({"status": "running", "latestRunId": "1"}));
+        world.pick_blue().await;
+        world.until("the answer", || world.answers() == 1).await;
+        world
+    }
+
+    /// It watches the thread, as it hears what became of it.
+    async fn guccibot_watches_the_thread(&self) {
+        self.until("the label", || self.threads.title("login") == "[GucciBot] Fix the login page").await;
+        self.login(json!({"status": "completed"}));
+        self.until("the news", || self.sent_to("main").iter().any(|message| message.starts_with(NEWS))).await;
+    }
+}
+
+#[tokio::test]
+async fn switching_away_and_back_before_the_reply_sends_an_answer_once_and_keeps_its_orders() {
+    let world = World::guccibot_thinks_about_the_answer().await;
+    world.go_to("z").await;
+    world.act(switch("first"));
+    // Opening its chat would send the answer again.
+    world.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
+    world.answer(replied);
+    let view = world.wait("the reply", |view| view.can_submit() && texts(view).contains(&"Blue it is.")).await;
+    assert_eq!(texts(&view).iter().filter(|text| **text == "Blue it is.").count(), 1);
+    world.guccibot_watches_the_thread().await;
+    world.wait("the end", |view| view.can_submit() && last(view) == "The login page is fixed.").await;
+    assert_eq!(world.answers(), 1);
+}
+
+#[tokio::test]
+async fn the_orders_in_a_reply_are_carried_out_while_its_chat_is_closed() {
+    let world = World::guccibot_thinks_about_the_answer().await;
+    world.act(Act::Look { on: true });
+    world.go_to("z").await;
+    world.answer(replied);
+    world.guccibot_watches_the_thread().await;
+    let view = world.wait("the mark", |view| view.attention.get("first") == Some(&Attention::Finished)).await;
+    assert_eq!((name(&view), view.problem.as_deref()), ("Zebra", None));
+    let view = world.go_to("first").await;
+    assert_eq!(texts(&view).iter().filter(|text| **text == "Blue it is.").count(), 1);
+    assert_eq!(world.answers(), 1);
+}
+
+#[tokio::test]
+async fn stop_before_the_reply_does_not_send_an_answer_again() {
+    let world = World::guccibot_thinks_about_the_answer().await;
+    world.act(Act::Stop);
+    world.wait("quiet", View::can_submit).await;
+    world.answer(replied);
+    world.wait("the reply", |view| view.can_submit() && last(view) == "Blue it is.").await;
+    world.guccibot_watches_the_thread().await;
+    world.wait("the end", |view| view.can_submit() && last(view) == "The login page is fixed.").await;
+    assert_eq!(world.answers(), 1);
+}
+
+#[tokio::test]
+async fn what_another_bot_answered_is_not_sent_again_either() {
+    const WAFFLE: &str = "[Answer from another bot]";
+    let world = kitchen(&[], |thread, message| match message {
+        _ if thread == "w" => done("Eggs."),
+        _ if message.starts_with(WAFFLE) => running(""),
+        _ if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's left?"),
+        _ => done("Okay."),
+    })
+    .await;
+    let answers = || world.sent_to("main").iter().filter(|message| message.starts_with(WAFFLE)).count();
+    world.submit("Ask Waffle");
+    world.until("the answer", || answers() == 1).await;
+    world.go_to("z").await;
+    world.act(switch("first"));
+    world.wait("GucciBot's chat", |view| name(view) == "GucciBot" && view.phase != Phase::Opening).await;
+    world.answer(|_, message| done(if message.starts_with(WAFFLE) { "(send Pumpkin)\nWaffle has eggs." } else { "Okay." }));
+    world.until("the message for Pumpkin", || !world.sent_to("p").is_empty()).await;
+    world.until("Pumpkin's answer", || answers() == 2).await;
+    world.wait("the end", View::can_submit).await;
+    let from_waffle = |message: &&String| message.contains("Waffle answered your message");
+    assert_eq!(world.sent_to("main").iter().filter(from_waffle).count(), 1);
+}
+
+/// It never got there, so nobody has dealt with it yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_did_not_arrive_while_its_chat_was_closed_is_sent_when_it_opens() {
+    let world = kitchen(&[], |thread, message| replied(thread, message)).await;
+    world.say("Ask me").await;
+    world.threads.is_slow.store(true, SeqCst);
+    let picked = Picked { options: vec![0], other: None };
+    world.bot().answer_question("first".into(), Some(picked)).await.unwrap();
+    world.wait("thinking", |view| view.phase == Phase::Thinking).await;
+    world.act(switch("z"));
+    world.wait("Zebra", |view| name(view) == "Zebra").await;
+    world.threads.is_failing.store(true, SeqCst);
+    world.threads.is_slow.store(false, SeqCst);
+    world.wait("Zebra's chat", View::can_submit).await;
+    // Time enough for it to fail.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(world.answers(), 0);
+    world.threads.is_failing.store(false, SeqCst);
+    world.act(switch("first"));
+    world.wait("the reply", |view| name(view) == "GucciBot" && last(view) == "Blue it is." && view.can_submit()).await;
+    assert_eq!(world.answers(), 1);
+}

@@ -1161,6 +1161,57 @@ async fn a_spoken_choice_answers_the_question_read_aloud() {
     assert!(world.now().await.question.is_none());
 }
 
+/// GucciBot asks this in a call and has heard the answer, but hasn't replied yet.
+async fn answered_in_a_call(question: &'static str) -> World {
+    let world = World::start(move |_, message| match message {
+        _ if message.starts_with("[The user's answer]") => running(""),
+        _ if message.starts_with("Ask me") => (format!("(ask {question} | Blue | Green)"), "completed"),
+        _ => done("Okay."),
+    })
+    .await;
+    world.call().await;
+    world.tell("Ask me").await;
+    world.pretend.quiet(4).await;
+    world.until("both options", || world.pretend.heard().join(" ").contains("Blue. 2, Green")).await;
+    world.see("listening", is_listening).await;
+    world.tell("The second one.").await;
+    world.until("the answer", || world.last_sent().starts_with("[The user's answer]")).await;
+    world
+}
+
+fn green(_: &str, message: &str) -> Reply {
+    done(if message.starts_with("[The user's answer]") { "Green it is." } else { "Okay." })
+}
+
+/// All they heard so far is that it's running a command.
+#[tokio::test]
+async fn a_reply_to_their_answer_they_cut_off_before_it_started_comes_up_again() {
+    let world = answered_in_a_call("Check my build?").await;
+    world.hears("Running a command.").await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.answer(green);
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.see("listening", is_listening).await;
+    assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
+}
+
+#[tokio::test]
+async fn a_reply_to_their_answer_they_talk_over_before_it_makes_a_sound_comes_up_again() {
+    let world = answered_in_a_call("Which color?").await;
+    world.pretend.wait_before("Green it is.");
+    world.answer(green);
+    world.see("the reply", |view| last(view) == "Green it is." && view.phase == Phase::Speaking).await;
+    world.pretend.say("One more thing.");
+    world.see("hearing them", |view| view.is_hearing_speech).await;
+    world.pretend.go_on();
+    world.pretend.quiet(5).await;
+    world.hears("Green it is.").await;
+    world.see("listening", is_listening).await;
+    assert_eq!((world.times_heard("Okay."), world.times_heard("Green it is.")), (1, 1));
+}
+
 // MARK: Rules by voice
 
 #[tokio::test]
