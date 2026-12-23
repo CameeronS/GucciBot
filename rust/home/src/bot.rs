@@ -571,6 +571,8 @@ struct State {
     /// What to say in a call about the news other bots got, with the bot.
     mentions: Vec<(String, String)>,
     answers: Pending<Answer>,
+    /// The bots with an answer on its way, until their reply ends. With how often the bot had started over then.
+    delivering: HashMap<String, Option<usize>>,
     /// Messages between bots since the user last spoke. Without a limit they could chat forever.
     exchanges: usize,
     /// Held while a bot hears something from another one.
@@ -666,6 +668,7 @@ impl State {
             holds: HashMap::new(),
             mentions: vec![],
             answers: Pending::default(),
+            delivering: HashMap::new(),
             exchanges: 0,
             hearing: HashMap::new(),
             followed: HashMap::new(),
@@ -964,6 +967,7 @@ impl Bots {
         }
         state.brain = None;
         state.holds.clear();
+        state.delivering.clear();
         state.view.can_steer = false;
         for draft in state.all_drafts() {
             (draft.is_sending, draft.is_importing, draft.dictation) = (false, false, None);

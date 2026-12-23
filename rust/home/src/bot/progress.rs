@@ -20,14 +20,10 @@ pub(super) fn label(steps: &[Step]) -> Option<&'static str> {
 }
 
 impl State {
-    /// Whether the bot is hearing something that isn't from the user, or replying to it.
-    pub(super) fn is_hearing(&self, bot: &str) -> bool {
-        self.hearing.get(bot).is_some_and(|hearing| hearing.try_lock().is_err())
-    }
-
     /// Whether something here follows a turn of this bot that its chat didn't start.
     pub(super) fn is_followed(&self, bot: &str) -> bool {
-        self.is_hearing(bot) || self.followed.get(bot).is_some_and(|restarts| *restarts == self.restarts.get(bot).copied())
+        self.hearing.get(bot).is_some_and(|hearing| hearing.try_lock().is_err())
+            || self.followed.get(bot).is_some_and(|restarts| *restarts == self.restarts.get(bot).copied())
     }
 
     /// Puts what the bot did in its chat, on one line for the whole run.

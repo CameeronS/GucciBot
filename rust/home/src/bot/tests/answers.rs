@@ -207,30 +207,40 @@ async fn an_answer_that_fails_does_not_take_the_next_one_with_it() {
     assert_eq!(world.answers(), 0);
 }
 
-/// Zebra is done, but Waffle, which had asked it something, isn't.
+/// Zebra has an open question for the user, and works on something for GucciBot in the background.
 #[tokio::test]
-async fn an_answer_goes_out_as_soon_as_its_bot_is_free() {
-    let script = |waffle: Reply, zebra: Reply| {
-        move |thread: &str, message: &str| match (thread, message) {
-            (_, message) if message.starts_with("Ask me") => done("(ask Which color? | Blue | Green)"),
-            (_, message) if message.starts_with(ANSWER) => done("Blue it is."),
-            ("main", message) if message.starts_with("Ask Waffle") => done("(send Waffle)\nWhat's left?"),
-            ("w", message) if message.starts_with(FROM_WAFFLE) => waffle.clone(),
-            ("w", _) => done("(send Zebra)\nWhat's left?"),
-            ("z", _) => zebra.clone(),
-            _ => done("Okay."),
-        }
-    };
-    let world = kitchen(&[], script(running(""), running(""))).await;
+async fn an_answer_does_not_wait_for_what_its_bot_does_for_another_one() {
+    let world = kitchen(&[], |thread, message| match message {
+        _ if message.starts_with("Ask me") => done("(ask Which color? | Blue | Green)"),
+        _ if message.starts_with(ANSWER) => done("Blue it is."),
+        _ if message.starts_with("Ask Zebra") => done("(send Zebra)\nWhat's left?"),
+        _ if thread == "z" => ("I'm counting.".into(), "waiting"),
+        _ => done("Okay."),
+    })
+    .await;
     world.go_to("z").await;
     world.say("Ask me").await;
     world.wait("the card", |view| view.question.is_some()).await;
     world.go_to("first").await;
-    world.say("Ask Waffle").await;
-    world.until("Zebra's turn", || world.sent_to("z").len() == 2).await;
+    world.say("Ask Zebra").await;
+    world.until("Zebra's work", || world.sent_to("z").len() == 2).await;
     world.go_to("z").await;
     world.bot().answer_question("z".into(), blue()).await.unwrap();
-    world.answer(script(running(""), done("Eggs.")));
     world.wait("the reply", |view| view.can_submit() && last(view) == "Blue it is.").await;
     assert_eq!(world.sent_to("z").iter().filter(|message| message.starts_with(ANSWER)).count(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_in_a_new_conversation_does_not_wait_for_one_in_the_old() {
+    let world = World::guccibot_thinks_about_the_answer().await;
+    world.act(Act::Stop);
+    world.wait("quiet", View::can_submit).await;
+    world.act(Act::NewConversation);
+    world.wait("a clean start", |view| view.can_submit() && view.lines.is_empty()).await;
+    world.say("Ask me").await;
+    world.wait("the card", |view| view.question.is_some()).await;
+    world.bot().answer_question("first".into(), blue()).await.unwrap();
+    let is_new = |(thread, message): &(String, String)| thread != "main" && message.starts_with(ANSWER);
+    world.until("the next answer", || world.threads.sent.lock().unwrap().iter().any(is_new)).await;
+    assert_eq!(world.answers(), 1);
 }

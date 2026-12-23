@@ -1,6 +1,12 @@
 //! The user's words, the bot's answers, and whatever it brings up by itself.
 
-use std::{mem, pin::pin, rc::Rc, time::Duration};
+use std::{
+    mem,
+    pin::pin,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
 
 use guccibot_core::{
     Error, Result,
@@ -18,12 +24,7 @@ use tokio::{sync::mpsc, time::sleep};
 
 #[cfg(feature = "direct")]
 use super::notion::{Request, Retry, wants_change};
-use super::{
-    Answer, Bots, Change, ORIGINAL_NAME, State,
-    ordering::{Told, Undelivered},
-    progress::label,
-    rules,
-};
+use super::{Answer, Bots, Change, ORIGINAL_NAME, State, ordering::Undelivered, progress::label, rules};
 use crate::view::{Attention, Phase, Picture, Proposed, Queued, Steering};
 
 /// How long an answer waits for the latest from the machines.
@@ -118,6 +119,10 @@ impl Asked {
 }
 
 impl State {
+    fn is_delivering(&self, bot: &str) -> bool {
+        self.delivering.get(bot).is_some_and(|restarts| *restarts == self.restarts.get(bot).copied())
+    }
+
     fn finish_segment(&mut self, answer: Option<u64>, shown: &[brain::Line], rows: &[brain::Line]) {
         let mut rows = rows.iter().enumerate().filter_map(|(i, row)| {
             let text = match shown.get(i).and_then(|line| row.text.strip_prefix(&line.text)) {
@@ -913,7 +918,8 @@ impl Bots {
             (
                 !state.has_retried && state.undelivered.iter().any(is_failed),
                 // One at a time, so the chat shows the reply to each.
-                !state.is_hearing(state.current()) && state.answers.waiting().iter().any(|answer| answer.to == state.current()),
+                !state.is_delivering(state.current())
+                    && state.answers.waiting().iter().any(|answer| answer.to == state.current()),
                 state.news_for(state.current()).is_some(),
             )
         };
@@ -1194,43 +1200,52 @@ impl Bots {
         self: &Rc<Self>, answer: Answer, brain: &Brain, events: mpsc::UnboundedSender<Event>,
     ) -> Result<Outcome> {
         let (this, brain, restarts) = (self.clone(), brain.clone(), self.restarts_of(&answer.to));
+        self.state.borrow_mut().delivering.insert(answer.to.clone(), restarts);
         self.see_through(async move {
             let bot = &answer.to;
-            // It was deleted meanwhile, or has started over and knows nothing of this.
-            let is_gone = || this.restarts_of(bot) != restarts || this.now().view.roster.get(bot).is_none();
-            let hear = async |note: &mut (dyn FnMut(Event) + Send)| {
-                if is_gone() {
-                    return Err(Error::new("It started a new conversation."));
-                }
+            let has_arrived = AtomicBool::new(false);
+            let hear = async |progress: mpsc::UnboundedSender<Event>| {
+                let note = |event| {
+                    if event == Event::Submitted {
+                        has_arrived.store(true, Relaxed);
+                    }
+                    // Once they've left the chat that showed the reply, it's a turn like any other.
+                    _ = if events.is_closed() { progress.send(event) } else { events.send(event) };
+                };
                 brain.hear(&answer.text, &answer.from, answer.heard, note).await
             };
-            let told = this.pass_on(bot, Some(&events), hear).await;
+            let told = this.show_progress(bot, hear).await;
             this.remember_told_rules(bot, &brain);
-            if told.is_shown {
-                return told.outcome;
+            // Deleted or started over meanwhile, it has nothing more to do with this.
+            let is_gone = this.restarts_of(bot) != restarts || this.now().view.roster.get(bot).is_none();
+            if !is_gone {
+                this.state.borrow_mut().delivering.remove(bot);
             }
-            if !is_gone() {
-                this.end_unseen(&answer, &brain, &told).await;
+            if !events.is_closed() {
+                return told;
+            }
+            if !is_gone {
+                this.end_unseen(&answer, &brain, &told, has_arrived.into_inner()).await;
             }
             this.look_again();
             this.speak_up_when_quiet();
-            told.outcome
+            told
         })
         .await
     }
 
     /// Sees to what's left of an answer whose reply no open chat has shown to the end.
-    async fn end_unseen(self: &Rc<Self>, answer: &Answer, brain: &Brain, told: &Told) {
+    async fn end_unseen(self: &Rc<Self>, answer: &Answer, brain: &Brain, told: &Result<Outcome>, has_arrived: bool) {
         let bot = &answer.to;
         // They talked over the reply, so it comes up again, and its orders with it.
         if self.now().answers.waiting().contains(answer) {
             return;
         }
-        if !told.has_arrived {
+        if !has_arrived {
             // It's told once its chat is open.
             return self.state.borrow_mut().answers.add(answer.clone());
         }
-        let outcome = told.outcome.as_ref().ok().filter(|outcome| outcome.ending != Ending::Stopped);
+        let outcome = told.as_ref().ok().filter(|outcome| outcome.ending != Ending::Stopped);
         let is_question = outcome.is_some_and(|outcome| outcome.ending == Ending::Asking);
         self.notice(bot, if is_question { Attention::Question } else { Attention::Message });
         let Some(Outcome { orders, began, .. }) = outcome else { return };
